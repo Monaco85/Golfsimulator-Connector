@@ -45,7 +45,7 @@ class GSProConnection(QObject):
 
     def __gspro_disconnected(self):
         self.main_window.gspro_connect_button.setEnabled(True)
-        self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.GSPRO_CONNECT, 'Disconnected from GSPro')
+        self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.GSPRO_CONNECT, 'Disconnected from GC Bruchsal')
         self.main_window.gspro_connect_button.setText('Connect')
         self.main_window.gspro_status_label.setText('Not Connected')
         self.main_window.gspro_status_label.setStyleSheet(f"QLabel {{ background-color : red; color : white; }}")
@@ -87,9 +87,9 @@ class GSProConnection(QObject):
 
     def __club_selecion_error(self, error):
         self.disconnect_from_gspro()
-        msg = f"Error while trying to check for club selection messages from GSPro.\nMake sure GSPro API Connect is running.\nStart/restart API Connect from GSPro.\nPress 'Connect' to reconnect to GSPro."
+        msg = f"Error while trying to check for club selection messages from GC Bruchsal.\nMake sure GC Bruchsal is running, then press 'Connect'."
         self.__log_message(LogMessageTypes.LOGS, f'{msg}\nException: {format(error)}')
-        QMessageBox.warning(self.main_window, "GSPro Receive Error", msg)
+        QMessageBox.warning(self.main_window, "GC Bruchsal Receive Error", msg)
 
     def __club_selected(self, club_data):
         logging.debug(f"{self.__class__.__name__} Club selected: {club_data['Player']['Club']}")
@@ -106,15 +106,15 @@ class GSProConnection(QObject):
 
     def __send_shot_error(self, error):
         self.disconnect_from_gspro()
-        msg = f"Error while trying to send shot to GSPro.\nMake sure GSPro API Connect is running.\nStart/restart API Connect from GSPro.\nPress 'Connect' to reconnect to GSPro."
+        msg = f"Error while trying to send shot to GC Bruchsal.\nMake sure GC Bruchsal is running, then press 'Connect'."
         self.__log_message(LogMessageTypes.LOGS, f'{msg}\nException: {format(error)}')
-        QMessageBox.warning(self.main_window, "GSPro Send Error", msg)
+        QMessageBox.warning(self.main_window, "GC Bruchsal Send Error", msg)
 
     def __gspro_messages_error(self, error):
         self.disconnect_from_gspro()
-        msg = f"Error while trying to check for new messages from GSPro.\nStart/restart API Connect from GSPro.\nPress 'Connect' to reconnect to GSPro."
+        msg = f"Error while trying to check for new messages from GC Bruchsal.\nMake sure GC Bruchsal is running, then press 'Connect'."
         self.__log_message(LogMessageTypes.LOGS, f'{msg}\nException: {format(error)}')
-        QMessageBox.warning(self.main_window, "GSPro Message Receive Error", msg)
+        QMessageBox.warning(self.main_window, "GC Bruchsal Message Receive Error", msg)
 
     def connect_to_gspro(self):
         if not self.connected:
@@ -142,11 +142,11 @@ class GSProConnection(QObject):
             self.disconnected_from_gspro.emit()
 
     def __sending_shot(self):
-        self.__log_message(LogMessageTypes.ALL, 'Sending shot to GSPro')
+        self.__log_message(LogMessageTypes.ALL, 'Sending shot to GC Bruchsal')
 
     def __in_progress(self):
         msg = 'Connecting...'
-        self.__log_message(LogMessageTypes.ALL, f'Connecting to GSPro...')
+        self.__log_message(LogMessageTypes.ALL, f'Connecting to GC Bruchsal...')
         self.__log_message(LogMessageTypes.LOGS, f'Connection settings: {self.settings.to_json(True)}')
         self.main_window.gspro_status_label.setText(msg)
         self.main_window.gspro_status_label.setStyleSheet("QLabel { background-color : orange; color : white; }")
@@ -155,7 +155,7 @@ class GSProConnection(QObject):
     def __connected(self):
         self.connected = True
         self.main_window.gspro_connect_button.setEnabled(True)
-        self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.GSPRO_CONNECT, f'Connected to GSPro')
+        self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.GSPRO_CONNECT, f'Connected to GC Bruchsal')
         self.main_window.gspro_connect_button.setText('Disconnect')
         self.main_window.gspro_status_label.setText('Connected')
         self.main_window.gspro_status_label.setStyleSheet(f"QLabel {{ background-color : green; color : white; }}")
@@ -163,9 +163,9 @@ class GSProConnection(QObject):
 
     def __error(self, error):
         self.disconnect_from_gspro()
-        msg = "Error while trying to connect to GSPro.\nMake sure GSPro API Connect is running.\nStart/restart API Connect from GSPro.\nPress 'Connect' to reconnect to GSPro."
+        msg = "Error while trying to connect to GC Bruchsal.\nMake sure GC Bruchsal is running, then press 'Connect'."
         self.__log_message(LogMessageTypes.LOGS, f'{msg} Exception: {format(error)}')
-        QMessageBox.warning(self.main_window, "GSPro Connect Error", msg)
+        QMessageBox.warning(self.main_window, "GC Bruchsal Connect Error", msg)
 
     def shutdown(self):
         self.gspro_connect.terminate_session()
@@ -182,11 +182,11 @@ class GSProConnection(QObject):
             running = True
         except Exception:
             self.main_window.gspro_connection.disconnect_from_gspro()
-            msg = f"GSPro API window '{self.main_window.settings.gspro_api_window_name}' does not seem to be running.\nStart GSPro or reset the API connector.\nPress 'Connect' to reconnect to GSPro."
+            msg = f"GC Bruchsal does not seem to be running.\nStart it, then press 'Connect'."
             self.main_window.log_message(LogMessageTypes.LOGS,
                                          LogMessageSystems.GSPRO_CONNECT,
                                          msg)
-            QMessageBox.warning(self.main_window, "GSPRO API Window Not Found", msg)
+            QMessageBox.warning(self.main_window, "GC Bruchsal Not Found", msg)
             running = False
         return running
 
@@ -197,15 +197,14 @@ class GSProConnection(QObject):
             try:
                 ScreenMirrorWindow.find_window(settings.grspo_window_name)
                 gspro_running = True
-                if auto_start:
-                    ScreenMirrorWindow.find_window(settings.gspro_api_window_name)
-                    self.connect_to_gspro()
             except Exception:
-                self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR, f"GSPro not running, starting")
+                pass
+            if not self.connected:
                 try:
                     if not gspro_running:
-                        logging.debug(f'Starting GSPro app: {settings.gspro_path}')
-                        QProcess.startDetached(settings.gspro_path, '', os.path.dirname(settings.gspro_path))
+                        self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR, "GC Bruchsal not running, starting")
+                        logging.debug(f'Starting simulator: {settings.gspro_path}')
+                        QProcess.startDetached(settings.gspro_path, [], os.path.dirname(settings.gspro_path))
                     if auto_start:
                         logging.debug(f'{self.__class__.__name__} Starting WorkerGSProStart')
                         self.gspro_start_thread = QThread()
@@ -216,12 +215,12 @@ class GSProConnection(QObject):
                         self.gspro_start_worker.gspro_started.connect(self.connect_to_gspro)
                         self.gspro_start_thread.start()
                 except Exception as e:
-                    self.main_window.log_message(LogMessageTypes.LOGS, LogMessageSystems.CONNECTOR, "Could not start GSPro at {path}.\nException: {format(e)}")
+                    self.main_window.log_message(LogMessageTypes.LOGS, LogMessageSystems.CONNECTOR, f"Could not start GC Bruchsal at {settings.gspro_path}.\nException: {format(e)}")
 
     def __gspro_start_error(self, error):
-        msg = "Unable to automatically start GSPro."
+        msg = "Unable to automatically start GC Bruchsal."
         self.__log_message(LogMessageTypes.LOGS, f'{msg} Exception: {format(error)}')
-        QMessageBox.warning(self.main_window, "GSPro Start Error", msg)
+        QMessageBox.warning(self.main_window, "GC Bruchsal Start Error", msg)
 
     def __shutdown_threads(self):
         if self.gspro_messages_thread is not None:

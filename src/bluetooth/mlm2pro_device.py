@@ -11,7 +11,11 @@ from src.bluetooth.bluetooth_device_base import BluetoothDeviceBase
 from src.bluetooth.bluetooth_device_service import BluetoothDeviceService
 from src.bluetooth.bluetooth_utils import BluetoothUtils
 from src.bluetooth.mlm2pro_encryption import MLM2PROEncryption
-from src.bluetooth.mlm2pro_secret import MLM2PROSecret
+try:
+    from src.bluetooth.mlm2pro_secret import MLM2PROSecret
+except ImportError:
+    # Liegt nicht im öffentlichen Quelltext. Ohne die Datei geht nur der Rapsodo MLM2PRO per Bluetooth nicht.
+    MLM2PROSecret = None
 from src.bluetooth.mlm2pro_web_api import MLM2PROWebApi
 
 

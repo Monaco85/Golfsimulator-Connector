@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 
 from src.settings_base import SettingsBase
@@ -24,6 +25,8 @@ class LaunchMonitor:
 
 class Settings(SettingsBase):
     version = "2"
+    simulator = "GC Bruchsal"  # Fenstertitel des Simulators
+    programm = "GC_Bruchsal.exe"
 
     def __init__(self, app_paths):
         SettingsBase.__init__(self,
@@ -34,11 +37,11 @@ class Settings(SettingsBase):
                 "ip_address": "127.0.0.1",
                 "port": 921,
                 "api_version": "1",
-                "device_id": "Rapsodo MLM2PRO",
+                "device_id": LaunchMonitor.R10_BT,
                 "units": "Yards",
                 "gspro_path": "",
-                "grspo_window_name": "GSPro",
-                "gspro_api_window_name": "APIv1 Connect",
+                "grspo_window_name": Settings.simulator,
+                "gspro_api_window_name": Settings.simulator,
                 "gspro_config_window_name": "GSPro Configuration",
                 "gspro_play_button_label": "Play!",
                 "default_device": "None",
@@ -47,7 +50,7 @@ class Settings(SettingsBase):
                 "zoom_images": "No",
                 "relay_server_ip_address": "127.0.0.1",
                 "relay_server_port": 9234,
-                'auto_start_all_apps': 'No',
+                'auto_start_all_apps': 'Yes',
                 'keep_log_history': 'No'
             }
         )
@@ -58,6 +61,20 @@ class Settings(SettingsBase):
     def load(self):
         super().load()
         save = False
+        # Übernommene GSPro-Einstellungen auf den Simulator umstellen
+        for name in ('grspo_window_name', 'gspro_api_window_name'):
+            if getattr(self, name, None) != Settings.simulator:
+                setattr(self, name, Settings.simulator)
+                save = True
+        if os.path.basename(self.gspro_path) != Settings.programm or not os.path.exists(self.gspro_path):
+            pfad = ''
+            for ordner in ('../GC_Bruchsal', 'GC_Bruchsal', '..', '.'):
+                if os.path.isfile(os.path.join(ordner, Settings.programm)):
+                    pfad = os.path.abspath(os.path.join(ordner, Settings.programm))
+                    break
+            if pfad != self.gspro_path:
+                self.gspro_path = pfad
+                save = True
         if not hasattr(self, 'gspro_config_window_name'):
             self.gspro_config_window_name = "GSPro Configuration"
             save = True

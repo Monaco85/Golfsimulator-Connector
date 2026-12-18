@@ -28,7 +28,7 @@ class PuttingSettings(SettingsBase):
                 name='putting_settings',
                 ext='.json'
             ), {
-                "system": "None",
+                "system": PuttingSystems.WEBCAM,
                 "webcam": {
                     "camera": 0,
                     "ball_color": "yellow",

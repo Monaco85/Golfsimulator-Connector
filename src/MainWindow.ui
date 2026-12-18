@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>MLM2PRO-GSPro-Connect</string>
+   <string>GC Bruchsal Connector</string>
   </property>
   <property name="windowIcon">
    <iconset resource="resource.qrc">
@@ -48,7 +48,7 @@
             <item>
              <widget class="QGroupBox" name="groupBox">
               <property name="title">
-               <string>GSPro Connection</string>
+               <string>GC Bruchsal Connection</string>
               </property>
               <layout class="QHBoxLayout" name="horizontalLayout">
                <property name="sizeConstraint">

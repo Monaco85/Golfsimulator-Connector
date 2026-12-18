@@ -24,7 +24,7 @@
        <item>
         <widget class="QGroupBox" name="r10_settings_groupbox_2">
          <property name="title">
-          <string>GSPro</string>
+          <string>GC Bruchsal</string>
          </property>
          <layout class="QVBoxLayout" name="verticalLayout_7">
           <item>
@@ -51,13 +51,13 @@
              <enum>Qt::PreventContextMenu</enum>
             </property>
             <property name="toolTip">
-             <string>GSPro IP Address</string>
+             <string>GC Bruchsal IP Address</string>
             </property>
             <property name="tabChangesFocus">
              <bool>true</bool>
             </property>
             <property name="placeholderText">
-             <string>GSPro IP Address</string>
+             <string>GC Bruchsal IP Address</string>
             </property>
            </widget>
           </item>
@@ -82,10 +82,10 @@
              </size>
             </property>
             <property name="toolTip">
-             <string>GSPro Window Title</string>
+             <string>GC Bruchsal Window Title</string>
             </property>
             <property name="placeholderText">
-             <string>GSPro Window Title</string>
+             <string>GC Bruchsal Window Title</string>
             </property>
            </widget>
           </item>
@@ -113,13 +113,13 @@
              </size>
             </property>
             <property name="toolTip">
-             <string>GSPro Port</string>
+             <string>GC Bruchsal Port</string>
             </property>
             <property name="tabChangesFocus">
              <bool>true</bool>
             </property>
             <property name="placeholderText">
-             <string>GSPro Port</string>
+             <string>GC Bruchsal Port</string>
             </property>
            </widget>
           </item>
@@ -144,10 +144,10 @@
              </size>
             </property>
             <property name="toolTip">
-             <string>GSPro API Window Title</string>
+             <string>GC Bruchsal API Window Title</string>
             </property>
             <property name="placeholderText">
-             <string>GSPro API Window Title</string>
+             <string>GC Bruchsal API Window Title</string>
             </property>
            </widget>
           </item>
@@ -180,7 +180,7 @@
                <enum>QPlainTextEdit::WidgetWidth</enum>
               </property>
               <property name="placeholderText">
-               <string>GSPro Path</string>
+               <string>GC Bruchsal Path</string>
               </property>
              </widget>
             </item>

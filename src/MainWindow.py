@@ -31,8 +31,8 @@ class LogTableCols:
 
 
 class MainWindow(QMainWindow, Ui_MainWindow):
-    version = 'V1.04.51'
-    app_name = 'MLM2PRO-GSPro-Connector'
+    version = '1.0 (auf Basis von V1.04.51)'
+    app_name = 'GC Bruchsal Connector'
     good_shot_color = '#62ff00'
     good_putt_color = '#fbff00'
     bad_shot_color = '#ff3800'
@@ -126,7 +126,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def __auto_start(self):
         if self.settings.auto_start_all_apps == 'Yes':
             if len(self.settings.gspro_path) > 0 and len(self.settings.grspo_window_name) and os.path.exists(self.settings.gspro_path):
-                self.log_message(LogMessageTypes.LOG_WINDOW, LogMessageSystems.CONNECTOR, f'Starting GSPro')
+                self.log_message(LogMessageTypes.LOG_WINDOW, LogMessageSystems.CONNECTOR, f'Starting GC Bruchsal')
                 self.gspro_connection.gspro_start(self.settings, True)
             if self.settings.device_id != LaunchMonitor.RELAY_SERVER and \
                     self.settings.device_id != LaunchMonitor.MLM2PRO_BT and \
@@ -212,7 +212,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.gspro_connection.connect_to_gspro()
 
     def __about(self):
-        QMessageBox.information(self, "About", f"{MainWindow.app_name}\nVersion: {MainWindow.version}")
+        QMessageBox.information(self, "About", f"{MainWindow.app_name}\nVersion: {MainWindow.version}\n\nUmgebaut aus dem MLM2PRO-GSPro-Connector von springbok,\nLizenz GPL-3.0 (siehe LICENSE und AENDERUNGEN.md).")
 
     def log_message(self, message_types, message_system, message):
         self.__add_log_row(

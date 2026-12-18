@@ -51,6 +51,13 @@ class DevicePuttingWebcam(DevicePuttingBase):
     def club_selected(self, club_data):
         logging.debug(f"{self.__class__.__name__} Club selected: {club_data['Player']['Club']}")
         super().club_selected(club_data)
+        try:
+            self.__arrange_windows(club_data)
+        except Exception as e:
+            # Ohne Kamera- oder Simulatorfenster gibt es nichts anzuordnen, Putts werden trotzdem angenommen
+            logging.debug(f'{self.__class__.__name__} Fenster nicht gefunden: {format(e)}')
+
+    def __arrange_windows(self, club_data):
         if self._putting_window is None or self._putting_window.hwnd != ScreenMirrorWindow.find_window(self.main_window.putting_settings.webcam['window_name']):
             self._putting_window = WindowControl(self.main_window.putting_settings.webcam['window_name'])
         if self._gspro_window is None or self._gspro_window.hwnd != ScreenMirrorWindow.find_window(self.main_window.settings.grspo_window_name):

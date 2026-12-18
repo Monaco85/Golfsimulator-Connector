@@ -1,10 +1,16 @@
+import os
 import sys
 from PySide6 import QtWidgets
 from src.MainWindow import MainWindow
+from src.erststart import frage
 from src.get_mutex import GetMutex
 
 
 def main():
+    # Einstellungen und ball_tracking.exe liegen neben dem Programm, egal von wo es gestartet wird
+    if getattr(sys, "frozen", False):
+        os.chdir(os.path.dirname(sys.executable))
+
     mutex = GetMutex()
     if (app := mutex).IsRunning():
         print("Application is already running")
@@ -12,6 +18,7 @@ def main():
 
     app = QtWidgets.QApplication(sys.argv)
 
+    frage()
     window = MainWindow(app)
     window.show()
 

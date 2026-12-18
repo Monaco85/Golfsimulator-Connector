@@ -21,6 +21,8 @@ class DeviceLaunchMonitorBluetoothR10(DeviceLaunchMonitorBluetoothBase):
             self._device = None
         self._device = R10Device(device)
         self._setup_device_signals()
+        # Schläger gilt auch, wenn der R10 erst nach der Auswahl verbunden wird (Putter: R10 zählt nicht)
+        self._device.club_selected(self.main_window.gspro_connection.current_club)
         self._device.connect_device()
 
     @property

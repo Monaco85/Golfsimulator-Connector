@@ -5,7 +5,7 @@ from enum import Flag, auto
 @dataclass
 class LogMessageSystems:
     CONNECTOR = 'Connector'
-    GSPRO_CONNECT = 'GSProConnect'
+    GSPRO_CONNECT = 'GC Bruchsal'
     WEBCAM_PUTTING = "Webcam Putting"
     EXPUTT_PUTTING = "ExPutt"
     RELAY_SERVER = "Relay Server"
