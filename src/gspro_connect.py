@@ -43,7 +43,7 @@ class GSProConnect(QObject):
                 except socket.timeout:
                     logging.info('Timed out. Retrying...')
                     if attempt >= attempts-1:
-                        raise GSProConnectionTimeout(f'Failed to send shot to GC Bruchsal after {attempts} attempts.')
+                        raise GSProConnectionTimeout(f'Failed to send shot to Golfsimulator after {attempts} attempts.')
                     Event().wait(0.5)
                     continue
                 except socket.error as e:
@@ -56,7 +56,7 @@ class GSProConnect(QObject):
                     raise GSProConnectionUknownError(msg)
                 else:
                     if len(msg) == 0:
-                        msg = "GC Bruchsal closed the connection"
+                        msg = "Golfsimulator closed the connection"
                         logging.debug(msg)
                         raise GSProConnectionGSProClosedConnection(msg)
                     else:

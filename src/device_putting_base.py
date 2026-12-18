@@ -44,7 +44,7 @@ class DevicePuttingBase(DeviceBase):
                 color = 'orange'
                 status = 'Paused'
             else:
-                status = 'Waiting GC Bruchsal'
+                status = 'Waiting Golfsimulator'
                 color = 'red'
         self.main_window.putting_server_button.setEnabled(enabled)
         self.main_window.putting_server_button.setText(msg)
@@ -58,7 +58,7 @@ class DevicePuttingBase(DeviceBase):
         msg = 'Running'
         color = 'green'
         if not self.main_window.gspro_connection.connected:
-            msg = 'Waiting GC Bruchsal'
+            msg = 'Waiting Golfsimulator'
             color = 'red'
         self.main_window.putting_server_status_label.setText(msg)
         self.main_window.putting_server_status_label.setStyleSheet(f"QLabel {{ background-color : {color}; color : white; }}")

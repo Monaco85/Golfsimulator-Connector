@@ -31,7 +31,7 @@ class WorkerGSProStart(WorkerBase):
                 running = True
                 self.gspro_started.emit()
             except Exception as e:
-                if count >= 180:
+                if count >= 1800:  # Zeit, um im Startmenü einen Platz zu wählen
                     timeout = True
                     self.error.emit(e)
         self.finished.emit()

@@ -25,8 +25,8 @@ class LaunchMonitor:
 
 class Settings(SettingsBase):
     version = "2"
-    simulator = "GC Bruchsal"  # Fenstertitel des Simulators
-    programm = "GC_Bruchsal.exe"
+    simulator = "Golfsimulator"  # Fenstertitel des Simulators
+    programm = "Golfsimulator.exe"
 
     def __init__(self, app_paths):
         SettingsBase.__init__(self,
@@ -68,7 +68,7 @@ class Settings(SettingsBase):
                 save = True
         if os.path.basename(self.gspro_path) != Settings.programm or not os.path.exists(self.gspro_path):
             pfad = ''
-            for ordner in ('../GC_Bruchsal', 'GC_Bruchsal', '..', '.'):
+            for ordner in ('../Golfsimulator', 'Golfsimulator', '..', '.'):
                 if os.path.isfile(os.path.join(ordner, Settings.programm)):
                     pfad = os.path.abspath(os.path.join(ordner, Settings.programm))
                     break

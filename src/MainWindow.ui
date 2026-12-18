@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>GC Bruchsal Connector</string>
+   <string>Golfsimulator Connector</string>
   </property>
   <property name="windowIcon">
    <iconset resource="resource.qrc">
@@ -48,7 +48,7 @@
             <item>
              <widget class="QGroupBox" name="groupBox">
               <property name="title">
-               <string>GC Bruchsal Connection</string>
+               <string>Golfsimulator Connection</string>
               </property>
               <layout class="QHBoxLayout" name="horizontalLayout">
                <property name="sizeConstraint">

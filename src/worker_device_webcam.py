@@ -26,7 +26,7 @@ class PuttingRequestHandler(QObject, BaseHTTPRequestHandler):
             if content_len <= 0:
                 raise ValueError('Invalid putt data')
             if not self.putting_worker.putter_selected():
-                raise PutterNotSelected('Putter not selected in GSPro, ignoring.')
+                raise PutterNotSelected('Putter not selected in Golfsimulator, ignoring.')
             post_body = self.rfile.read(content_len)
             putt_data = json.loads(post_body)
             self.ball_data.speed = float(putt_data['ballData']['BallSpeed'])
