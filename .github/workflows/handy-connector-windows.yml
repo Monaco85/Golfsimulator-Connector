@@ -30,6 +30,9 @@ jobs:
       - name: Handyverbindung und Clip-Upload testen
         run: python -m unittest discover -s tests -p test_phone_capture.py -v
 
+      - name: Simulatorverbindung und erneuten Versuch testen
+        run: python -m unittest discover -s tests -p test_simulator_connection.py -v
+
       - name: Windows-Connector bauen
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed
@@ -43,7 +46,7 @@ jobs:
           if (-not (Test-Path -LiteralPath "$folder/Golfsimulator-Connector.exe" -PathType Leaf)) {
             throw 'Die Connector-EXE fehlt.'
           }
-          Copy-Item -Path '*.traineddata', 'LICENSE', 'Handy-Aufnahme.md' -Destination $folder
+          Copy-Item -Path '*.traineddata', 'LICENSE', 'AENDERUNGEN.md', 'Handy-Aufnahme.md' -Destination $folder
           $archive = "Golfsimulator-Connector-Windows-$env:GITHUB_RUN_NUMBER.zip"
           Compress-Archive -Path $folder -DestinationPath $archive
           "archive=$archive" >> $env:GITHUB_OUTPUT
@@ -60,4 +63,8 @@ jobs:
           gh release create "$tag" "$ARCHIVE" \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Handy-Connector für Windows · Build $GITHUB_RUN_NUMBER" \
-            --notes "Windows-ZIP vollständig entpacken und Golfsimulator-Connector.exe starten. Die Einrichtung für Originalbälle mit Garmin R10 und Luftbälle steht in Handy-Aufnahme.md."
+            --notes "Windows-ZIP vollständig entpacken und Golfsimulator-Connector.exe starten.
+
+          [Passender GPLv3-Quellcode inklusive Buildskripten](https://github.com/$GH_REPO/archive/$GITHUB_SHA.zip)
+
+          Die Änderungshistorie und die Anleitung liegen in der Windows-ZIP."

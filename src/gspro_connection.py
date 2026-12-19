@@ -19,6 +19,7 @@ class GSProConnection(QObject):
     disconnected_from_gspro = Signal()
     club_selected = Signal(object)
     gspro_message = Signal(object)
+    retry_connection = Signal()
 
     def __init__(self, main_window):
         super(GSProConnection, self).__init__()
@@ -82,7 +83,8 @@ class GSProConnection(QObject):
         self.worker.result.connect(self.__connected)
         self.worker.error.connect(self.__error)
         # self.worker.finished.connect(self.__finished)
-        self.thread.started.connect(self.worker.run())
+        self.thread.started.connect(self.worker.run)
+        self.retry_connection.connect(self.worker.run)
         self.thread.start()
 
     def __club_selecion_error(self, error):
@@ -117,20 +119,14 @@ class GSProConnection(QObject):
         QMessageBox.warning(self.main_window, "Golfsimulator Message Receive Error", msg)
 
     def connect_to_gspro(self):
-        if not self.connected:
-            if self.__find_gspro_api_app():
-                if self.thread is None:
-                    self.__setup_connection_thread()
-                else:
-                    if not self.gspro_connect.connected():
-                        self.worker.run()
-                if self.gspro_messages_thread is None:
-                    self.__setup_gspro_messages_thread()
-                self.gspro_messages_worker.start()
-                if self.send_shot_thread is None:
-                    self.__setup_send_shot_thread()
-                self.send_shot_worker.start()
-                self.__shutdown_gspro_start_thread()
+        if self.connected or self.gspro_connect.connected():
+            return
+        self.main_window.gspro_connect_button.setEnabled(False)
+        if self.thread is None:
+            self.__setup_connection_thread()
+        else:
+            self.retry_connection.emit()
+        self.__shutdown_gspro_start_thread()
 
     def disconnect_from_gspro(self):
         if self.connected:
@@ -159,11 +155,15 @@ class GSProConnection(QObject):
         self.main_window.gspro_connect_button.setText('Disconnect')
         self.main_window.gspro_status_label.setText('Connected')
         self.main_window.gspro_status_label.setStyleSheet(f"QLabel {{ background-color : green; color : white; }}")
+        self.gspro_messages_worker.start()
+        self.send_shot_worker.start()
         self.connected_to_gspro.emit()
 
     def __error(self, error):
         self.disconnect_from_gspro()
-        msg = "Error while trying to connect to Golfsimulator.\nMake sure Golfsimulator is running, then press 'Connect'."
+        self.__gspro_disconnected()
+        msg = (f"Keine Verbindung zum Golfsimulator unter {self.settings.ip_address}:{self.settings.port}.\n"
+               "Simulator starten, den Anschlussport prüfen und erneut auf Connect klicken.")
         self.__log_message(LogMessageTypes.LOGS, f'{msg} Exception: {format(error)}')
         QMessageBox.warning(self.main_window, "Golfsimulator Connect Error", msg)
 
@@ -174,21 +174,6 @@ class GSProConnection(QObject):
 
     def __log_message(self, types, message):
         self.main_window.log_message(types, LogMessageSystems.GSPRO_CONNECT, message)
-
-    def __find_gspro_api_app(self):
-        try:
-            if self.settings.local_gspro():
-                ScreenMirrorWindow.find_window(self.settings.gspro_api_window_name)
-            running = True
-        except Exception:
-            self.main_window.gspro_connection.disconnect_from_gspro()
-            msg = f"Golfsimulator does not seem to be running.\nStart it, then press 'Connect'."
-            self.main_window.log_message(LogMessageTypes.LOGS,
-                                         LogMessageSystems.GSPRO_CONNECT,
-                                         msg)
-            QMessageBox.warning(self.main_window, "Golfsimulator Not Found", msg)
-            running = False
-        return running
 
     def gspro_start(self, settings, auto_start):
         # Start GSPro if not running
