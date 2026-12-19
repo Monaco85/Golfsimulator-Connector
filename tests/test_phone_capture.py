@@ -1,0 +1,69 @@
+import http.client
+import json
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode
+
+from src.ball_data import BallData
+from src.phone_capture import PhoneCapture
+
+
+class PhoneCaptureTest(unittest.TestCase):
+    def test_record_reference_and_foam_clip(self):
+        code = "42ABCDEF"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            host = PhoneCapture(root, code, "original", "127.0.0.1", 0, 0)
+            self.addCleanup(host.close)
+            address = ("127.0.0.1", host.control.server_address[1])
+
+            with socket.create_connection(address, timeout=3) as phone, phone.makefile("rb") as incoming:
+                status = {"type": "hello", "code": code, "role": "hinten", "buffer_s": 6}
+                phone.sendall((json.dumps(status) + "\n").encode())
+                self.assertEqual(json.loads(incoming.readline())["ball_type"], "original")
+
+                reference = BallData(club="7I", speed=109, hla=-3, vla=19)
+                shot_id = host.trigger_r10(reference, {"ball_metrics": {"ball_speed": 48.7}})
+                self.assertEqual(json.loads(incoming.readline())["shot_id"], shot_id)
+
+                sample = Path(__file__).resolve().parents[2] / "tracer/samples/20261118-101835-01/clip.mp4"
+                clip = sample.read_bytes() if sample.exists() else b"\x00\x00\x00\x18ftypisom"
+                query = {"shot": shot_id, "cam": "hinten", "fps": 240, "w": 1280, "h": 720,
+                         "dur": 4.8809, "trigger": 3.6777, "delay": 0}
+
+                def upload(body, supplied_code=code):
+                    with_http = http.client.HTTPConnection("127.0.0.1", host.upload.server_port, timeout=5)
+                    try:
+                        with_http.request("POST", "/api/upload?" + urlencode(query), body,
+                                          {"X-Capture-Code": supplied_code})
+                        response = with_http.getresponse()
+                        response.read()
+                        return response.status
+                    finally:
+                        with_http.close()
+
+                self.assertEqual(upload(b"", "wrong"), 403)
+                self.assertEqual(upload(b"not an mp4 stream"), 400)
+                self.assertEqual(upload(clip), 200)
+                self.assertEqual(upload(clip), 200)
+                shot = json.loads((root / shot_id / "shot.json").read_text(encoding="utf-8"))
+                self.assertEqual((shot["ball_type"], shot["reference"]["speed"]), ("original", 109))
+                self.assertEqual(shot["r10_raw"]["ball_metrics"]["ball_speed"], 48.7)
+                self.assertEqual((root / shot_id / "hinten.mp4").read_bytes(), clip)
+                self.assertEqual(len(list(root.glob("*.part"))), 0)
+
+                host.ball_type = "foam"
+                phone.sendall((json.dumps(status) + "\n").encode())
+                self.assertEqual(json.loads(incoming.readline())["ball_type"], "foam")
+                self.assertIsNone(host.trigger_r10(reference, {}))
+                foam_id = "foam-" + 32 * "a"
+                query.update(shot=foam_id, cam="seitlich", ball_type="foam")
+                self.assertEqual(upload(clip), 200)
+                foam = json.loads((root / foam_id / "shot.json").read_text(encoding="utf-8"))
+                self.assertEqual((foam["ball_type"], foam["source"], foam["reference"]), ("foam", "camera", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

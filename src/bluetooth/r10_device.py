@@ -3,8 +3,9 @@ import struct
 from typing import Optional
 
 from PySide6.QtBluetooth import QBluetoothDeviceInfo, QBluetoothUuid, QLowEnergyCharacteristic
-from PySide6.QtCore import QUuid, QByteArray
+from PySide6.QtCore import QUuid, QByteArray, Signal
 from cobs import cobs
+from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import Message
 
 from src.ball_data import BallData
@@ -17,6 +18,7 @@ from src.bluetooth.r10_pb2 import WrapperProto, LaunchMonitorService, WakeUpRequ
 
 
 class R10Device(BluetoothDeviceBase):
+    reference_shot = Signal(object, dict)
 
     HEARTBEAT_INTERVAL = 2000
     R10_HEARTBEAT_INTERVAL = 20000
@@ -270,6 +272,7 @@ class R10Device(BluetoothDeviceBase):
                         msg = f'>>>>>>>  Ball data: {ball_data.to_json()}'
                         print(msg)
                         logging.debug(msg)
+                        self.reference_shot.emit(ball_data, MessageToDict(metrics, preserving_proto_field_name=True))
                         self.shot.emit(ball_data)
 
 

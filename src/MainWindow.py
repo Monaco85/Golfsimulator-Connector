@@ -3,9 +3,9 @@ import os
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QShowEvent, QFont, QColor, QPalette
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QHBoxLayout
+from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QHBoxLayout
 from src.SettingsForm import SettingsForm
 from src.MainWindow_ui import Ui_MainWindow
 from src.appdata import AppDataPaths
@@ -15,6 +15,7 @@ from src.device_launch_monitor_bluetooth_r10 import DeviceLaunchMonitorBluetooth
 from src.device_launch_monitor_relay_server import DeviceLaunchMonitorRelayServer
 from src.devices import Devices
 from src.log_message import LogMessage, LogMessageSystems, LogMessageTypes
+from src.phone_capture import BALL_TYPES, PhoneCapture
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
 from src.PuttingForm import PuttingForm
@@ -48,6 +49,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.app_paths.setup()
         self.__setup_logging()
         self.settings = Settings(self.app_paths)
+        self.phone_capture = None
+        self.phone_status = QLabel()
+        self.statusBar().addPermanentWidget(self.phone_status)
+        self.phone_timer = QTimer(self)
+        self.phone_timer.timeout.connect(self.__update_phone_status)
+        self.phone_timer.start(1000)
+        self.__setup_phone_capture()
         self.gspro_connection = GSProConnection(self)
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
@@ -149,6 +157,42 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         # Reload updated settings
         self.settings.load()
         self.__setup_launch_monitor()
+        self.__setup_phone_capture()
+
+    def __setup_phone_capture(self):
+        if not self.settings.phone_capture_enabled and self.phone_capture:
+            self.phone_capture.close()
+            self.phone_capture = None
+        elif self.settings.phone_capture_enabled and not self.phone_capture:
+            try:
+                self.phone_capture = PhoneCapture(
+                    os.path.join(self.app_paths.app_data_path, 'phone-shots'),
+                    self.settings.phone_capture_code, self.settings.phone_ball_type,
+                )
+            except OSError as error:
+                logging.error("Handyverbindung konnte nicht gestartet werden: %s", error)
+        if self.phone_capture:
+            self.phone_capture.ball_type = self.settings.phone_ball_type
+        self.__update_phone_status()
+
+    def __update_phone_status(self):
+        if not self.phone_capture:
+            self.phone_status.setText("Handy: Ports 9300/8090 prüfen" if self.settings.phone_capture_enabled else "")
+            return
+        phones, ready, last_clip = self.phone_capture.status()
+        ball = BALL_TYPES[self.settings.phone_ball_type]
+        text = f"Handy: {ball} · {phones} verbunden · {ready} aufnahmebereit"
+        if last_clip:
+            text += f" · Clip: {last_clip}"
+        self.phone_status.setText(text)
+
+    @Slot(object, dict)
+    def capture_r10_shot(self, ball_data, raw_metrics):
+        if self.phone_capture and ball_data.good_shot and ball_data.speed > 0:
+            try:
+                self.phone_capture.trigger_r10(ball_data, raw_metrics)
+            except (OSError, ValueError):
+                logging.exception("R10-Referenz konnte nicht gespeichert werden")
 
     def __setup_launch_monitor(self):
         if self.settings_form.prev_device_id != self.settings.device_id:
@@ -187,6 +231,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.close()
 
     def closeEvent(self, event: QShowEvent) -> None:
+        self.phone_timer.stop()
+        if self.phone_capture:
+            self.phone_capture.close()
+            self.phone_capture = None
         logging.debug(f'{MainWindow.app_name} Closing gspro connection')
         self.gspro_connection.shutdown()
         logging.debug(f'{MainWindow.app_name} Closing putting')

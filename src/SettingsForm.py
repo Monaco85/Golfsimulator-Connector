@@ -1,10 +1,12 @@
 from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QShowEvent
-from PySide6.QtWidgets import QWidget, QMessageBox, QFileDialog
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+                               QLabel, QLineEdit, QMessageBox, QWidget)
 from src.SettingsForm_ui import Ui_SettingsForm
 from src.appdata import AppDataPaths
 from src.devices import Devices
+from src.phone_capture import BALL_TYPES
 from src.settings import Settings, LaunchMonitor
 
 
@@ -18,6 +20,20 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         self.settings = settings
         self.prev_device_id = None
         self.setupUi(self)
+        phone_group = QGroupBox("Handy-Schlagerkennung")
+        phone_form = QFormLayout(phone_group)
+        self.phone_enabled = QCheckBox("Handyverbindung im lokalen WLAN erlauben")
+        self.phone_ball_type = QComboBox()
+        for value, label in BALL_TYPES.items():
+            self.phone_ball_type.addItem(label, value)
+        self.phone_code = QLineEdit(readOnly=True)
+        phone_form.addRow(self.phone_enabled)
+        phone_form.addRow("Balltyp", self.phone_ball_type)
+        phone_form.addRow("Verbindungscode", self.phone_code)
+        hint = QLabel("Originalball: R10-Referenz und Clip. Luftball: Kamera-Clip.")
+        hint.setWordWrap(True)
+        phone_form.addRow(hint)
+        self.verticalLayout_2.insertWidget(3, phone_group)
         self.auto_start_all_apps_combo.clear()
         self.auto_start_all_apps_combo.addItems(['Yes', 'No'])
         self.log_history_combo.clear()
@@ -67,10 +83,14 @@ class SettingsForm(QWidget, Ui_SettingsForm):
             self.settings.r10_bluetooth['air_density'] = float(self.r10_settings_airdensity_edit.toPlainText())
             self.settings.r10_bluetooth['tee_distance'] = int(self.r10_settings_tee_distance_edit.toPlainText())
             self.settings.r10_bluetooth['device_name'] = self.r10_settings_device_name_edit.toPlainText()
+            self.settings.phone_capture_enabled = self.phone_enabled.isChecked()
+            self.settings.phone_ball_type = self.phone_ball_type.currentData()
 
             self.settings.save()
             self.saved.emit()
-            QMessageBox.information(self, "Settings Updated", f"Settings have been updated.\nPlease exit and restart the Connector for the changes to take effect.")
+            QMessageBox.information(self, "Einstellungen gespeichert",
+                                    "Die Handy-Einstellungen gelten sofort.\n"
+                                    "Für die übrigen Einstellungen den Connector neu starten.")
 
     def __valid(self):
         error = True
@@ -111,6 +131,9 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         self.r10_settings_airdensity_edit.setPlainText(str(self.settings.r10_bluetooth['air_density']))
         self.r10_settings_tee_distance_edit.setPlainText(str(self.settings.r10_bluetooth['tee_distance']))
         self.r10_settings_device_name_edit.setPlainText(self.settings.r10_bluetooth['device_name'])
+        self.phone_enabled.setChecked(self.settings.phone_capture_enabled)
+        self.phone_ball_type.setCurrentIndex(self.phone_ball_type.findData(self.settings.phone_ball_type))
+        self.phone_code.setText(self.settings.phone_capture_code)
 
     def __file_dialog(self):
         filename, ok = QFileDialog.getOpenFileName(

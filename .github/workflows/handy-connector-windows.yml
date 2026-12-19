@@ -1,0 +1,75 @@
+name: Handy-Connector für Windows
+
+on:
+  push:
+    branches: [handy-schlagaufnahme]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+
+      - name: Abhängigkeiten installieren
+        run: python -m pip install -r requirements.txt
+
+      - name: Handyverbindung und Clip-Upload testen
+        run: python -m unittest discover -s tests -p test_phone_capture.py -v
+
+      - name: Windows-Connector bauen
+        run: >-
+          python -m PyInstaller --noconfirm --onedir --windowed
+          --name Golfsimulator-Connector MLM2Pro-GSPro-Connector.py
+
+      - name: Windows-ZIP packen
+        id: package
+        shell: pwsh
+        run: |
+          $folder = 'dist/Golfsimulator-Connector'
+          if (-not (Test-Path -LiteralPath "$folder/Golfsimulator-Connector.exe" -PathType Leaf)) {
+            throw 'Die Connector-EXE fehlt.'
+          }
+          Copy-Item -Path '*.traineddata', 'LICENSE', 'Handy-Aufnahme.md' -Destination $folder
+          $archive = "Golfsimulator-Connector-Windows-$env:GITHUB_RUN_NUMBER.zip"
+          Compress-Archive -Path $folder -DestinationPath $archive
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-connector
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/handy-schlagaufnahme'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-connector
+      - name: Windows-Testversion veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+        run: |
+          tag="handy-connector-v1-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" "$ARCHIVE" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Handy-Connector für Windows · Build $GITHUB_RUN_NUMBER" \
+            --notes "Windows-ZIP vollständig entpacken und Golfsimulator-Connector.exe starten. Die Einrichtung für Originalbälle mit Garmin R10 und Luftbälle steht in Handy-Aufnahme.md."

@@ -1,6 +1,9 @@
 import os
+import re
+import secrets
 from dataclasses import dataclass
 
+from src.phone_capture import BALL_TYPES
 from src.settings_base import SettingsBase
 
 
@@ -61,6 +64,16 @@ class Settings(SettingsBase):
     def load(self):
         super().load()
         save = False
+        if type(getattr(self, 'phone_capture_enabled', None)) is not bool:
+            self.phone_capture_enabled = False
+            save = True
+        if getattr(self, 'phone_ball_type', None) not in tuple(BALL_TYPES):
+            self.phone_ball_type = 'original'
+            save = True
+        code = getattr(self, 'phone_capture_code', None)
+        if not isinstance(code, str) or not re.fullmatch(r'[A-F0-9]{8}', code):
+            self.phone_capture_code = secrets.token_hex(4).upper()
+            save = True
         # Übernommene GSPro-Einstellungen auf den Simulator umstellen
         for name in ('grspo_window_name', 'gspro_api_window_name'):
             if getattr(self, name, None) != Settings.simulator:
