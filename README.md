@@ -129,3 +129,9 @@ You can access Joe's YouTube channel [here](https://www.youtube.com/@JLagGOLF)
 The latest release can be downloaded from [here](https://github.com/springbok/MLM2PRO-GSPro-Connector/releases)
 
 
+
+## Optical Launch Monitor (Kamera, 240 fps)
+
+Im Ordner [`optical-launch-monitor/`](optical-launch-monitor/) entsteht ein optischer Launch Monitor für den Garten
+(Schaumstoffball, Handykamera): Schlägerkopf tracken, Ballflug eines echten Golfballs berechnen, an GSPro schicken.
+Kotlin-Kern mit Tests, siehe [`optical-launch-monitor/golf-core/README.md`](optical-launch-monitor/golf-core/README.md).
