@@ -12,10 +12,12 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 20
-    outputs:
-      archive: ${{ steps.package.outputs.archive }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -46,27 +48,13 @@ jobs:
           Compress-Archive -Path $folder -DestinationPath $archive
           "archive=$archive" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-connector
-          path: ${{ steps.package.outputs.archive }}
-          if-no-files-found: error
-
-  release:
-    needs: build
-    if: github.ref == 'refs/heads/handy-schlagaufnahme'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-connector
       - name: Windows-Testversion veröffentlichen
+        if: github.ref == 'refs/heads/handy-schlagaufnahme'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          ARCHIVE: ${{ needs.build.outputs.archive }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
           tag="handy-connector-v1-$GITHUB_RUN_NUMBER"
           gh release create "$tag" "$ARCHIVE" \
