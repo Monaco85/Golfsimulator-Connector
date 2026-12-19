@@ -27,10 +27,14 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         for value, label in BALL_TYPES.items():
             self.phone_ball_type.addItem(label, value)
         self.phone_code = QLineEdit(readOnly=True)
+        self.phone_trigger = QComboBox()
+        self.phone_trigger.addItem("Garmin R10", "r10")
+        self.phone_trigger.addItem("Handykamera", "camera")
         phone_form.addRow(self.phone_enabled)
         phone_form.addRow("Balltyp", self.phone_ball_type)
+        phone_form.addRow("Aufnahmeauslöser", self.phone_trigger)
         phone_form.addRow("Verbindungscode", self.phone_code)
-        hint = QLabel("Originalball: R10-Referenz und Clip. Luftball: Kamera-Clip.")
+        hint = QLabel("Bei Handykamera: R10-Werte werden als Referenz zum Originalball-Clip gespeichert.")
         hint.setWordWrap(True)
         phone_form.addRow(hint)
         self.verticalLayout_2.insertWidget(3, phone_group)
@@ -85,6 +89,7 @@ class SettingsForm(QWidget, Ui_SettingsForm):
             self.settings.r10_bluetooth['device_name'] = self.r10_settings_device_name_edit.toPlainText()
             self.settings.phone_capture_enabled = self.phone_enabled.isChecked()
             self.settings.phone_ball_type = self.phone_ball_type.currentData()
+            self.settings.phone_trigger_source = self.phone_trigger.currentData()
 
             self.settings.save()
             self.saved.emit()
@@ -134,6 +139,7 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         self.phone_enabled.setChecked(self.settings.phone_capture_enabled)
         self.phone_ball_type.setCurrentIndex(self.phone_ball_type.findData(self.settings.phone_ball_type))
         self.phone_code.setText(self.settings.phone_capture_code)
+        self.phone_trigger.setCurrentIndex(self.phone_trigger.findData(self.settings.phone_trigger_source))
 
     def __file_dialog(self):
         filename, ok = QFileDialog.getOpenFileName(

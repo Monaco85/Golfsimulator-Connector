@@ -1,17 +1,30 @@
 from typing import Optional
 
 from PySide6.QtBluetooth import QBluetoothDeviceInfo
+from PySide6.QtCore import Signal, Slot
 
 from src.bluetooth.r10_device import R10Device
 from src.device_launch_monitor_bluetooth_base import DeviceLaunchMonitorBluetoothBase
 
 
 class DeviceLaunchMonitorBluetoothR10(DeviceLaunchMonitorBluetoothBase):
+    simulator_shot = Signal(object)
+
 
     def __init__(self, main_window):
         device_names = [main_window.settings.r10_bluetooth['device_name']]
         DeviceLaunchMonitorBluetoothBase.__init__(self, main_window=main_window, device_names=device_names)
         self._device: Optional[R10Device] = None
+        self.simulator_shot.connect(main_window.gspro_connection.send_shot_worker.run)
+
+    def _connect_shot_signal(self):
+        self._device.shot.connect(self._forward_when_selected)
+
+    @Slot(object)
+    def _forward_when_selected(self, ball_data):
+        capture = self.main_window.phone_capture
+        if capture is None or capture.trigger_source != "camera":
+            self.simulator_shot.emit(ball_data)
 
     def device_found(self, device: QBluetoothDeviceInfo) -> None:
         super().device_found(device)

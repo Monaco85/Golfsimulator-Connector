@@ -172,7 +172,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             except OSError as error:
                 logging.error("Handyverbindung konnte nicht gestartet werden: %s", error)
         if self.phone_capture:
+            if (self.phone_capture.trigger_source != self.settings.phone_trigger_source
+                    or self.phone_capture.ball_type != self.settings.phone_ball_type):
+                with self.phone_capture.lock:
+                    self.phone_capture.camera_shots.clear()
             self.phone_capture.ball_type = self.settings.phone_ball_type
+            self.phone_capture.trigger_source = self.settings.phone_trigger_source
         self.__update_phone_status()
 
     def __update_phone_status(self):

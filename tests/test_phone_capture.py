@@ -64,6 +64,18 @@ class PhoneCaptureTest(unittest.TestCase):
                 foam = json.loads((root / foam_id / "shot.json").read_text(encoding="utf-8"))
                 self.assertEqual((foam["ball_type"], foam["source"], foam["reference"]), ("foam", "camera", None))
 
+                host.ball_type = "original"
+                host.trigger_source = "camera"
+                camera_id = "camera-" + 32 * "b"
+                event = dict(status, type="camera_started", shot_id=camera_id)
+                phone.sendall((json.dumps(event) + "\n" + json.dumps(status) + "\n").encode())
+                self.assertEqual(json.loads(incoming.readline())["trigger_source"], "camera")
+                self.assertEqual(host.trigger_r10(reference, {}), camera_id)
+                query.update(shot=camera_id, cam="hinten", ball_type="original")
+                self.assertEqual(upload(clip), 200)
+                camera = json.loads((root / camera_id / "shot.json").read_text(encoding="utf-8"))
+                self.assertEqual((camera["source"], camera["reference"]["speed"]), ("camera_takeaway", 109))
+
 
 if __name__ == "__main__":
     unittest.main()

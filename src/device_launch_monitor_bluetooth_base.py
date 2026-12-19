@@ -88,8 +88,11 @@ class DeviceLaunchMonitorBluetoothBase(DeviceBase):
         self._device.error.connect(self.__device_error)
         self._device.connected.connect(self.__device_connected)
         self._device.update_battery.connect(self.__update_battery)
-        self._device.shot.connect(self.main_window.gspro_connection.send_shot_worker.run)
+        self._connect_shot_signal()
         self._device.launch_monitor_event.connect(self.__launch_monitor_event)
+
+    def _connect_shot_signal(self):
+        self._device.shot.connect(self.main_window.gspro_connection.send_shot_worker.run)
 
     def __launch_monitor_event(self, event: str) -> None:
         self.main_window.launch_monitor_event_label.setText(f"LM: {event}")

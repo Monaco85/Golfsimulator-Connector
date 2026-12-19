@@ -8,6 +8,7 @@ import socket
 import socketserver
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 BALL_TYPES = {"original": "Originalball", "foam": "Luftball"}
 CONTROL_PORT = 9300
 UPLOAD_PORT = 8090
-SHOT_ID = re.compile(r"(r10|test|foam)-[a-f0-9]{32}")
+SHOT_ID = re.compile(r"(r10|test|foam|camera)-[a-f0-9]{32}")
 CAMERAS = {"hinten", "seitlich"}
 MAX_CLIP_BYTES = 128 * 1024 * 1024
 
@@ -108,6 +109,8 @@ class PhoneCapture:
         self.root.mkdir(parents=True, exist_ok=True)
         self.code = code
         self.ball_type = ball_type
+        self.trigger_source = "legacy"
+        self.camera_shots = {}
         self.lock = threading.Lock()
         self.upload_slots = threading.BoundedSemaphore(4)
         self.phones = {}
@@ -131,13 +134,30 @@ class PhoneCapture:
         phone.sendall((json.dumps(message) + "\n").encode())
 
     def update_phone(self, phone, message):
+        if message.get("type") == "camera_started":
+            shot_id = message.get("shot_id", "")
+            with self.lock:
+                if (self.trigger_source == "camera" and phone in self.phones
+                        and isinstance(shot_id, str) and re.fullmatch(r"camera-[a-f0-9]{32}", shot_id)):
+                    folder = self.root / shot_id
+                    if folder.exists():
+                        return
+                    folder.mkdir()
+                    write_json(folder / "shot.json", {
+                        "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
+                        "source": "camera_takeaway", "reference": None,
+                    })
+                    now = time.monotonic()
+                    self.camera_shots = {key: at for key, at in self.camera_shots.items() if now - at <= 12}
+                    self.camera_shots[shot_id] = now
+            return
         role = message.get("role")
         if message.get("type") not in {"hello", "status"} or role not in ("hinten", "seitlich"):
             return
         with self.lock:
             ready = message.get("buffer_s")
             self.phones[phone] = (role, isinstance(ready, (int, float)) and ready >= 1.0)
-            self.send(phone, {"type": "capture_config", "ball_type": self.ball_type,
+            self.send(phone, {"type": "capture_config", "ball_type": self.ball_type, "trigger_source": self.trigger_source,
                               "upload_port": self.upload.server_port})
 
     def remove_phone(self, phone):
@@ -149,7 +169,19 @@ class PhoneCapture:
             return len(self.phones), sum(ready for _, ready in self.phones.values()), self.last_clip
 
     def trigger_r10(self, ball_data, raw_metrics):
-        if self.ball_type != "original":
+        if self.trigger_source == "camera":
+            with self.lock:
+                now = time.monotonic()
+                self.camera_shots = {key: at for key, at in self.camera_shots.items() if now - at <= 12}
+                if len(self.camera_shots) == 1 and self.ball_type == "original":
+                    shot_id = self.camera_shots.popitem()[0]
+                    path = self.root / shot_id / "shot.json"
+                    shot = json.loads(path.read_text(encoding="utf-8"))
+                    shot.update(self.r10_reference(ball_data, raw_metrics))
+                    write_json(path, shot)
+                    return shot_id
+            return None
+        if self.trigger_source == "legacy" and self.ball_type != "original":
             return None
         shot_id = f"r10-{secrets.token_hex(16)}"
         with self.lock:
@@ -159,11 +191,8 @@ class PhoneCapture:
             folder = self.root / shot_id
             folder.mkdir()
             write_json(folder / "shot.json", {
-                "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": "original",
-                "source": "garmin_r10", "club": ball_data.club, "speed_unit": "mph",
-                "angle_unit": "degrees", "spin_unit": "rpm",
-                "reference": json.loads(ball_data.to_json()),
-                "r10_raw": raw_metrics,
+                "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
+                "source": "garmin_r10", **self.r10_reference(ball_data, raw_metrics),
             })
             message = {"type": "trigger", "shot_id": shot_id, "pre": 6.0, "post": 0.5,
                        "delay": 0.0, "upload_port": self.upload.server_port}
@@ -173,6 +202,13 @@ class PhoneCapture:
                 except OSError:
                     self.phones.pop(phone, None)
         return shot_id
+
+    @staticmethod
+    def r10_reference(ball_data, raw_metrics):
+        return {
+            "club": ball_data.club, "speed_unit": "mph", "angle_unit": "degrees", "spin_unit": "rpm",
+            "reference": json.loads(ball_data.to_json()), "r10_raw": raw_metrics,
+        }
 
     def receive_clip(self, stream, size, query):
         shot_id, role = query["shot"], query["cam"]
@@ -217,7 +253,8 @@ class PhoneCapture:
                         raise ValueError("Invalid ball type")
                     write_json(shot_path, {
                         "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": ball_type,
-                        "source": "camera" if origin == "foam" else "test", "reference": None,
+                        "source": {"camera": "camera_takeaway", "foam": "camera"}.get(origin, "test"),
+                        "reference": None,
                     })
                 video_path = folder / f"{role}.mp4"
                 if not video_path.exists():
