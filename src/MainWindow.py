@@ -3,7 +3,7 @@ import os
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
-from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QShowEvent, QFont, QColor, QPalette
 from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QHBoxLayout
 from src.SettingsForm import SettingsForm
@@ -32,6 +32,7 @@ class LogTableCols:
 
 
 class MainWindow(QMainWindow, Ui_MainWindow):
+    r10_simulator_shot = Signal(object)
     version = '1.0 (auf Basis von V1.04.51)'
     app_name = 'Golfsimulator Connector'
     good_shot_color = '#62ff00'
@@ -57,6 +58,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_timer.start(1000)
         self.__setup_phone_capture()
         self.gspro_connection = GSProConnection(self)
+        self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
         self.putting_settings_form = PuttingForm(main_window=self)
@@ -198,6 +200,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 self.phone_capture.trigger_r10(ball_data, raw_metrics)
             except (OSError, ValueError):
                 logging.exception("R10-Referenz konnte nicht gespeichert werden")
+
+    @Slot(object)
+    def forward_r10_shot(self, ball_data):
+        if self.phone_capture is None or self.phone_capture.trigger_source != "camera":
+            self.r10_simulator_shot.emit(ball_data)
 
     def __setup_launch_monitor(self):
         if self.settings_form.prev_device_id != self.settings.device_id:
