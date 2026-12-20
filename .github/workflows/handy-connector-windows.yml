@@ -51,6 +51,13 @@ jobs:
           Compress-Archive -Path $folder -DestinationPath $archive
           "archive=$archive" >> $env:GITHUB_OUTPUT
 
+      - name: Windows-ZIP als Artefakt ablegen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Golfsimulator-Connector-Windows
+          path: ${{ steps.package.outputs.archive }}
+          retention-days: 14
+
       - name: Windows-Testversion veröffentlichen
         if: github.ref == 'refs/heads/handy-schlagaufnahme'
         shell: bash
