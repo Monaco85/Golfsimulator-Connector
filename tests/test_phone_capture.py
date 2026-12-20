@@ -47,6 +47,31 @@ class PhoneCaptureTest(unittest.TestCase):
                         with_http.close()
 
                 self.assertEqual(upload(b"", "wrong"), 403)
+
+                def post_preview(body, supplied_code=code, cam="hinten"):
+                    connection = http.client.HTTPConnection("127.0.0.1", host.upload.server_port, timeout=5)
+                    try:
+                        connection.request("POST", "/api/preview?cam=" + cam, body, {"X-Capture-Code": supplied_code})
+                        response = connection.getresponse()
+                        response.read()
+                        return response.status
+                    finally:
+                        connection.close()
+
+                self.assertEqual(post_preview(b"\xff\xd8jpeg", "wrong"), 403)
+                self.assertEqual(post_preview(b"no jpeg"), 400)
+                self.assertEqual(post_preview(b"\xff\xd8jpeg", cam="oben"), 400)
+                self.assertEqual(post_preview(b"\xff\xd8jpeg"), 200)
+                self.assertEqual(host.latest_preview("hinten")[0], b"\xff\xd8jpeg")
+                self.assertEqual(host.phone_details()[0]["club"], "7i")
+                self.assertEqual(host.request_preview(), 1)
+                self.assertEqual(json.loads(incoming.readline())["type"], "preview")
+                self.assertEqual(host.send_focus("seitlich", auto=True), 0)
+                self.assertEqual(host.send_focus("hinten", 0.25, 0.75), 1)
+                self.assertEqual(json.loads(incoming.readline()),
+                                 {"type": "focus", "cam": "hinten", "x": 0.25, "y": 0.75, "auto": False})
+                ready = []
+                host.clip_ready = lambda folder, role: ready.append((folder.name, role))
                 self.assertEqual(upload(b"not an mp4 stream"), 400)
                 self.assertEqual(upload(clip), 200)
                 self.assertEqual(upload(clip), 200)
@@ -54,6 +79,7 @@ class PhoneCaptureTest(unittest.TestCase):
                 self.assertEqual((shot["ball_type"], shot["reference"]["speed"]), ("original", 109))
                 self.assertEqual(shot["club"], "I7")
                 self.assertTrue(any(text.startswith("Clip angekommen") for text in events), events)
+                self.assertEqual(ready, [(shot_id, "hinten")])
                 self.assertTrue(any("angefordert" in text for text in events), events)
                 self.assertEqual(shot["r10_raw"]["ball_metrics"]["ball_speed"], 48.7)
                 self.assertEqual((root / shot_id / "hinten.mp4").read_bytes(), clip)

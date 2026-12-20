@@ -190,6 +190,7 @@ class PcLink(private val listener: Listener) {
                     conn.connectTimeout = 2000
                     conn.readTimeout = 3000
                     conn.setRequestProperty("Content-Type", "image/jpeg")
+                    conn.setRequestProperty("X-Capture-Code", captureCode)
                     conn.setFixedLengthStreamingMode(jpeg.size)
                     conn.outputStream.use { it.write(jpeg) }
                     conn.responseCode

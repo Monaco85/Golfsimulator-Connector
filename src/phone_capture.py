@@ -21,6 +21,9 @@ UPLOAD_PORT = 8090
 SHOT_ID = re.compile(r"(r10|test|foam|camera)-[a-f0-9]{32}")
 CAMERAS = {"hinten", "seitlich"}
 MAX_CLIP_BYTES = 128 * 1024 * 1024
+MAX_PREVIEW_BYTES = 2 * 1024 * 1024
+STATUS_KEYS = ("device", "fps", "measured_fps", "width", "height", "buffer_s", "temp", "pending", "format", "focus",
+               "af", "exposure_ev", "exposure_us", "iso", "club")
 
 
 def club_code(value):
@@ -77,11 +80,14 @@ class UploadHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         capture = self.server.capture
         url = urlsplit(self.path)
-        if url.path != "/api/upload":
+        if url.path not in ("/api/upload", "/api/preview"):
             self.send_error(404)
             return
         if not capture.paired(self.headers.get("X-Capture-Code")):
             self.send_error(403)
+            return
+        if url.path == "/api/preview":
+            self.receive_preview(capture, url)
             return
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -113,10 +119,30 @@ class UploadHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def receive_preview(self, capture, url):
+        """Live-Bild (JPEG) fuer den Debugger; nur das neueste Bild pro Kamera wird behalten."""
+        role = parse_qs(url.query, max_num_fields=4).get("cam", [""])[0]
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if role not in CAMERAS or not 0 < size <= MAX_PREVIEW_BYTES:
+            self.send_error(400)
+            return
+        jpeg = self.rfile.read(size)
+        if len(jpeg) != size or not jpeg.startswith(b"\xff\xd8"):
+            self.send_error(400)
+            return
+        with capture.lock:
+            capture.previews[role] = (jpeg, time.time())
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
 
 class PhoneCapture:
     def __init__(self, root, code, ball_type, bind="0.0.0.0", control_port=CONTROL_PORT,
-                 upload_port=UPLOAD_PORT, notify=None):
+                 upload_port=UPLOAD_PORT, notify=None, clip_ready=None):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.code = code
@@ -127,6 +153,10 @@ class PhoneCapture:
         self.phone_info = {}
         # Meldungen fuer das Ausgabefenster; wird aus Server-Threads aufgerufen
         self.notify = notify or (lambda text: None)
+        # Wird nach jedem gespeicherten Clip mit (Schlagordner, Kamera) aufgerufen (Debugger)
+        self.clip_ready = clip_ready or (lambda folder, role: None)
+        self.previews = {}
+        self.phone_status = {}
         self.camera_shots = {}
         self.lock = threading.Lock()
         self.upload_slots = threading.BoundedSemaphore(4)
@@ -186,6 +216,8 @@ class PhoneCapture:
         with self.lock:
             ready = message.get("buffer_s")
             self.phones[phone] = (role, isinstance(ready, (int, float)) and ready >= 1.0)
+            self.phone_status[phone] = {key: message[key] for key in STATUS_KEYS if key in message}
+            self.phone_status[phone].update(role=role, seen=time.time())
             self.phone_clubs[phone] = club_code(message.get("club"))
             fps = message.get("fps") if isinstance(message.get("fps"), (int, float)) else 0
             info = (role, int(fps), self.phone_clubs[phone])
@@ -201,6 +233,7 @@ class PhoneCapture:
         with self.lock:
             self.phones.pop(phone, None)
             self.phone_clubs.pop(phone, None)
+            self.phone_status.pop(phone, None)
             info = self.phone_info.pop(phone, None)
         if info:
             self.notify(f"Handy {info[0]} getrennt")
@@ -213,6 +246,34 @@ class PhoneCapture:
     def status(self):
         with self.lock:
             return len(self.phones), sum(ready for _, ready in self.phones.values()), self.last_clip
+
+    def phone_details(self):
+        """Letzter Status jedes verbundenen Handys (fps, Verschluss, ISO, Fokus ...)."""
+        with self.lock:
+            return [dict(status) for status in self.phone_status.values()]
+
+    def latest_preview(self, role):
+        with self.lock:
+            return self.previews.get(role)
+
+    def broadcast(self, message, role=None):
+        """Nachricht an alle verbundenen Handys (oder nur an die mit dieser Rolle)."""
+        with self.lock:
+            targets = [phone for phone, (phone_role, _) in self.phones.items() if role in (None, phone_role)]
+            for phone in targets:
+                try:
+                    self.send(phone, message)
+                except OSError:
+                    self.phones.pop(phone, None)
+        return len(targets)
+
+    def request_preview(self):
+        """Handys schicken danach ca. 5 s lang Live-Bilder (etwa 5 pro Sekunde)."""
+        return self.broadcast({"type": "preview", "upload_port": self.upload.server_port})
+
+    def send_focus(self, role, x=0.5, y=0.5, auto=False):
+        """Fokus fest auf Punkt (x, y relativ zum Live-Bild) oder zurueck auf Autofokus."""
+        return self.broadcast({"type": "focus", "cam": role, "x": float(x), "y": float(y), "auto": bool(auto)}, role)
 
     def trigger_r10(self, ball_data, raw_metrics):
         if self.trigger_source == "camera":
@@ -336,8 +397,16 @@ class PhoneCapture:
                     reference = "mit R10-Werten" if shot.get("reference") else "ohne R10-Werte"
                     self.notify(f"Clip angekommen: {self.last_clip}, {metadata['recorded_fps']:.0f} fps{exposure}, "
                                 f"Schläger {shot.get('club') or 'offen'}, {reference}{fps_warn}")
+                    stored = True
+                else:
+                    stored = False
         finally:
             temp_path.unlink(missing_ok=True)
+        if stored:
+            try:
+                self.clip_ready(folder, role)
+            except Exception:
+                logging.exception("Debugger-Auswertung konnte nicht gestartet werden")
 
     def close(self):
         for server in (self.control, self.upload):

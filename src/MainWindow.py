@@ -18,6 +18,7 @@ from src.device_launch_monitor_relay_server import DeviceLaunchMonitorRelayServe
 from src.devices import Devices
 from src.log_message import LogMessage, LogMessageSystems, LogMessageTypes
 from src.phone_capture import BALL_TYPES, CAMERAS, PhoneCapture
+from src.DebugWindow import DebugWindow
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
 from src.PuttingForm import PuttingForm
@@ -56,6 +57,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_logging()
         self.settings = Settings(self.app_paths)
         self.phone_capture = None
+        self.debug_window = None
         self.__setup_phone_group()
         self.training_export_finished.connect(self.__training_export_finished)
         self.phone_timer = QTimer(self)
@@ -65,6 +67,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.gspro_connection = GSProConnection(self)
         self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.phone_log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Handy", text))
+        self.phone_log.connect(self.__debug_log)
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
         self.putting_settings_form = PuttingForm(main_window=self)
@@ -191,8 +194,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         mark_misshit_button.clicked.connect(self.__mark_misshit)
         self.training_export_button = QPushButton("Trainingsdaten exportieren")
         self.training_export_button.clicked.connect(self.__export_training_data)
+        debug_button = QPushButton("Debugger")
+        debug_button.setToolTip("Live-Bild der Handys, Kamerastatus und Auswertung jedes Clips")
+        debug_button.clicked.connect(self.__open_debugger)
         buttons.addWidget(mark_misshit_button)
         buttons.addWidget(self.training_export_button)
+        buttons.addWidget(debug_button)
         form.addRow(self.phone_enabled)
         form.addRow("Balltyp", self.phone_ball_type)
         form.addRow("Aufnahmeauslöser", self.phone_trigger)
@@ -230,7 +237,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 self.phone_capture = PhoneCapture(
                     os.path.join(self.app_paths.app_data_path, 'phone-shots'),
                     self.settings.phone_capture_code, self.settings.phone_ball_type,
-                    notify=self.phone_log.emit,
+                    notify=self.phone_log.emit, clip_ready=self.__clip_ready,
                 )
             except OSError as error:
                 logging.error("Handyverbindung konnte nicht gestartet werden: %s", error)
@@ -243,6 +250,27 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.phone_capture.trigger_source = self.settings.phone_trigger_source
             self.phone_capture.training_club = club_code(self.settings.phone_training_club)
         self.__update_phone_status()
+
+    def __open_debugger(self):
+        if self.debug_window is None:
+            self.debug_window = DebugWindow(lambda: self.phone_capture,
+                                            os.path.join(self.app_paths.app_data_path, "phone-shots"))
+        if not self.settings.phone_capture_enabled:
+            self.debug_window.add_log("Handyverbindung ist aus: Live-Bild erst nach dem Einschalten")
+        self.debug_window.reload_shots()
+        self.debug_window.show()
+        self.debug_window.raise_()
+        self.debug_window.activateWindow()
+
+    def __clip_ready(self, folder, role):
+        # laeuft im Upload-Thread; DebugWindow reicht es per Signal in den GUI-Thread weiter
+        window = self.debug_window
+        if window is not None:
+            window.clip_ready(folder, role)
+
+    def __debug_log(self, text):
+        if self.debug_window is not None:
+            self.debug_window.add_log(text)
 
     def __mark_misshit(self):
         source = os.path.join(self.app_paths.app_data_path, "phone-shots")
@@ -399,6 +427,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def closeEvent(self, event: QShowEvent) -> None:
         self.phone_timer.stop()
+        if self.debug_window is not None:
+            self.debug_window.close()
         if self.phone_capture:
             self.phone_capture.close()
             self.phone_capture = None

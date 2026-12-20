@@ -21,6 +21,17 @@ python tools/schlaganalyse/schlag_check.py appdata/phone-shots ausgabe
 
 Das Skript legt pro Schlag einen Kontaktbogen um den Treffmoment und `uebersicht.csv` an. Die Spalte `ballspur_d` ist die Länge des Ballstreifens direkt nach dem Treffer in Balldurchmessern. Kleinere Werte bedeuten schärfere Bilder.
 
+## Debugger
+
+Mit **Debugger** im Block „Handy-Schlagerkennung“ öffnet sich ein eigenes Fenster. Am besten lässt du es am Golf-PC beim Einrichten und Testen offen.
+
+- **Live-Bild:** Oben siehst du jede verbundene Kamera mit ca. 5 Bildern pro Sekunde, solange das Fenster offen ist. Ein grüner Kreis zeigt den erkannten Ball. Darunter stehen Bildrate, Verschlusszeit, ISO, Fokus, Puffer, Temperatur und Schläger. Gelbe Warnungen erscheinen bei weniger als 240 fps, bei einem Verschluss länger als 1/1000 s oder bei einem sehr dunklen Bild.
+- **Scharfstellen:** Ein Klick ins Live-Bild stellt die Kamera auf diese Stelle scharf, **Autofokus** stellt zurück.
+- **Schläge:** Jeder neue Clip wird nach etwa einer Sekunde ausgewertet. Du siehst den Kontaktbogen um den Treffmoment (rote Linie = erkannter Ballstreifen) und daneben die Kamerawerte und die R10-Werte. Ältere Schläge wertest du per Klick aus, **Schlag neu auswerten** rechnet erneut.
+- **Protokoll:** Unten stehen die Meldungen von Handy und Auswertung.
+
+Die Ergebnisse liegen als `debug-hinten.jpg` und `debug-hinten.json` (bzw. `seitlich`) im Schlagordner.
+
 ## Garmin R10 als Auslöser
 
 Wähle **Garmin R10 BT** als Launch Monitor und **Originalball** als Balltyp. Sobald der R10 einen Schlag meldet, sichert die App den Clip rückwirkend aus dem Kamerapuffer. Der Connector speichert den Clip und die originalen R10-Messwerte unter derselben Schlag-ID. Die R10-Messwerte laufen wie gewohnt zum Simulator.
