@@ -7,7 +7,7 @@ import select
 from PySide6.QtCore import QObject
 
 from src.ball_data import BallData
-from src.custom_exception import GSProConnectionTimeout, GSProConnectionUknownError, \
+from src.custom_exception import GSProNotConnected, GSProConnectionTimeout, GSProConnectionUknownError, \
     GSProConnectionGSProClosedConnection, GSProConnectionSocketError
 
 
@@ -62,6 +62,8 @@ class GSProConnect(QObject):
                         return msg
 
     def launch_ball(self, ball_data: BallData) -> None:
+        if not self._connected:
+            raise GSProNotConnected("Keine Verbindung zum Golfsimulator, Schlag nicht gesendet")
         if self._connected:
             device = {
                 "DeviceID": self._device_id,
@@ -79,7 +81,10 @@ class GSProConnect(QObject):
         if self._connected:
             read_socket, write_socket, error_socket = select.select([self._socket], [], [], 0)
             while read_socket:
-                message = message + self._socket.recv(1024)
+                chunk = self._socket.recv(1024)
+                if not chunk:  # lesbar, aber leer: der Simulator hat die Verbindung geschlossen
+                    raise GSProConnectionGSProClosedConnection("Golfsimulator closed the connection")
+                message = message + chunk
                 read_socket, write_socket, error_socket = select.select([self._socket], [], [], 0)
         return message
 

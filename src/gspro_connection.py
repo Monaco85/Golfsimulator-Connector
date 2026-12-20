@@ -34,6 +34,8 @@ class GSProConnection(QObject):
         self.gspro_start_worker = None
         self.gspro_start_thread = None
         self.connected = False
+        # Verbindung von selbst halten: beim Start und nach jedem Abbruch erneut verbinden, bis der Nutzer Disconnect klickt
+        self.auto_reconnect = True
         self.settings = main_window.settings
         self.gspro_connect = GSProConnect(
             self.settings.device_id,
@@ -107,18 +109,41 @@ class GSProConnection(QObject):
             self.current_club = club_data['Player']['Club']
 
     def __send_shot_error(self, error):
-        self.disconnect_from_gspro()
-        msg = f"Error while trying to send shot to Golfsimulator.\nMake sure Golfsimulator is running, then press 'Connect'."
-        self.__log_message(LogMessageTypes.LOGS, f'{msg}\nException: {format(error)}')
-        QMessageBox.warning(self.main_window, "Golfsimulator Send Error", msg)
+        self.__log_message(LogMessageTypes.ALL, 'Schlag NICHT an den Golfsimulator gesendet: keine Verbindung')
+        self.__log_message(LogMessageTypes.LOGS, f'Exception: {format(error)}')
+        self.__connection_lost()
 
     def __gspro_messages_error(self, error):
+        self.__log_message(LogMessageTypes.LOGS, f'Verbindung zum Golfsimulator unterbrochen. Exception: {format(error)}')
+        self.__connection_lost()
+
+    def __connection_lost(self):
         self.disconnect_from_gspro()
-        msg = f"Error while trying to check for new messages from Golfsimulator.\nMake sure Golfsimulator is running, then press 'Connect'."
-        self.__log_message(LogMessageTypes.LOGS, f'{msg}\nException: {format(error)}')
-        QMessageBox.warning(self.main_window, "Golfsimulator Message Receive Error", msg)
+        if self.auto_reconnect:
+            self.wait_for_simulator()
+        else:
+            QMessageBox.warning(self.main_window, "Golfsimulator",
+                                "Keine Verbindung zum Golfsimulator. Simulator starten und auf Connect klicken.")
+
+    def wait_for_simulator(self):
+        """Wartet im Hintergrund, bis der Simulator seinen Anschluss geöffnet hat, und verbindet dann."""
+        if self.connected or (self.gspro_start_thread is not None and self.gspro_start_thread.isRunning()):
+            return
+        self.__shutdown_gspro_start_thread()
+        self.__log_message(LogMessageTypes.ALL, f'Warte auf den Golfsimulator unter {self.settings.ip_address}:{self.settings.port} ...')
+        self.main_window.gspro_status_label.setText('Warte auf Simulator')
+        self.main_window.gspro_status_label.setStyleSheet("QLabel { background-color : orange; color : white; }")
+        self.gspro_start_thread = QThread()
+        self.gspro_start_worker = WorkerGSProStart(self.settings)
+        self.gspro_start_worker.moveToThread(self.gspro_start_thread)
+        self.gspro_start_worker.error.connect(self.__gspro_start_error)
+        self.gspro_start_thread.started.connect(self.gspro_start_worker.run)
+        self.gspro_start_worker.gspro_started.connect(self.connect_to_gspro)
+        self.gspro_start_worker.finished.connect(self.gspro_start_thread.quit)
+        self.gspro_start_thread.start()
 
     def connect_to_gspro(self):
+        self.auto_reconnect = True
         if self.connected or self.gspro_connect.connected():
             return
         self.main_window.gspro_connect_button.setEnabled(False)
@@ -127,6 +152,11 @@ class GSProConnection(QObject):
         else:
             self.retry_connection.emit()
         self.__shutdown_gspro_start_thread()
+
+    def disconnect_by_user(self):
+        self.auto_reconnect = False
+        self.__shutdown_gspro_start_thread()
+        self.disconnect_from_gspro()
 
     def disconnect_from_gspro(self):
         if self.connected:
@@ -162,12 +192,17 @@ class GSProConnection(QObject):
     def __error(self, error):
         self.disconnect_from_gspro()
         self.__gspro_disconnected()
-        msg = (f"Keine Verbindung zum Golfsimulator unter {self.settings.ip_address}:{self.settings.port}.\n"
-               "Simulator starten, den Anschlussport prüfen und erneut auf Connect klicken.")
+        msg = f"Keine Verbindung zum Golfsimulator unter {self.settings.ip_address}:{self.settings.port}."
         self.__log_message(LogMessageTypes.LOGS, f'{msg} Exception: {format(error)}')
-        QMessageBox.warning(self.main_window, "Golfsimulator Connect Error", msg)
+        if self.auto_reconnect:
+            self.wait_for_simulator()
+        else:
+            QMessageBox.warning(self.main_window, "Golfsimulator Connect Error",
+                                msg + "\nSimulator starten, den Anschlussport prüfen und erneut auf Connect klicken.")
 
     def shutdown(self):
+        self.auto_reconnect = False
+        self.__shutdown_gspro_start_thread()
         self.gspro_connect.terminate_session()
         self.connected = False
         self.__shutdown_threads()
@@ -175,32 +210,26 @@ class GSProConnection(QObject):
     def __log_message(self, types, message):
         self.main_window.log_message(types, LogMessageSystems.GSPRO_CONNECT, message)
 
-    def gspro_start(self, settings, auto_start):
-        # Start GSPro if not running
-        if len(settings.gspro_path) > 0 and len(settings.grspo_window_name) and os.path.exists(settings.gspro_path):
-            gspro_running = False
-            try:
-                ScreenMirrorWindow.find_window(settings.grspo_window_name)
-                gspro_running = True
-            except Exception:
-                pass
-            if not self.connected:
-                try:
-                    if not gspro_running:
-                        self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR, "Golfsimulator not running, starting")
-                        logging.debug(f'Starting simulator: {settings.gspro_path}')
-                        QProcess.startDetached(settings.gspro_path, [], os.path.dirname(settings.gspro_path))
-                    if auto_start:
-                        logging.debug(f'{self.__class__.__name__} Starting WorkerGSProStart')
-                        self.gspro_start_thread = QThread()
-                        self.gspro_start_worker = WorkerGSProStart(settings)
-                        self.gspro_start_worker.moveToThread(self.gspro_start_thread)
-                        self.gspro_start_worker.error.connect(self.__gspro_start_error)
-                        self.gspro_start_thread.started.connect(self.gspro_start_worker.run)
-                        self.gspro_start_worker.gspro_started.connect(self.connect_to_gspro)
-                        self.gspro_start_thread.start()
-                except Exception as e:
-                    self.main_window.log_message(LogMessageTypes.LOGS, LogMessageSystems.CONNECTOR, f"Could not start Golfsimulator at {settings.gspro_path}.\nException: {format(e)}")
+    def gspro_start(self, settings):
+        """Startet The Clubhouse (Golfsimulator.exe), falls es noch nicht läuft. Verbinden übernimmt wait_for_simulator."""
+        if not (len(settings.gspro_path) > 0 and os.path.exists(settings.gspro_path)):
+            self.__log_message(LogMessageTypes.ALL, f'Golfsimulator nicht gestartet: Programmdatei nicht gefunden ({settings.gspro_path or "kein Pfad eingetragen"})')
+            return
+        gspro_running = False
+        try:
+            ScreenMirrorWindow.find_window(settings.grspo_window_name)
+            gspro_running = True
+        except Exception:
+            pass
+        if gspro_running:
+            self.__log_message(LogMessageTypes.ALL, 'Golfsimulator läuft schon')
+            return
+        try:
+            self.main_window.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR, "Starte Golfsimulator")
+            logging.debug(f'Starting simulator: {settings.gspro_path}')
+            QProcess.startDetached(settings.gspro_path, [], os.path.dirname(settings.gspro_path))
+        except Exception as e:
+            self.main_window.log_message(LogMessageTypes.LOGS, LogMessageSystems.CONNECTOR, f"Could not start Golfsimulator at {settings.gspro_path}.\nException: {format(e)}")
 
     def __gspro_start_error(self, error):
         msg = "Unable to automatically start Golfsimulator."

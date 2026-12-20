@@ -21,5 +21,9 @@ class GSProConnectionGSProClosedConnection(Exception):
     pass
 
 
+class GSProNotConnected(Exception):
+    pass
+
+
 class PutterNotSelected(Exception):
     pass
