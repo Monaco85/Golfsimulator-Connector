@@ -40,6 +40,8 @@ class PcLink(private val listener: Listener) {
     @Volatile var uploadPort: Int = 8090
     /** Rolle dieser Kamera: "hinten" (Down-the-Line, Linien/Analyse) oder "seitlich" (90 Grad, Face-On). */
     @Volatile var role: String = "hinten"
+    /** Am Handy gewaehlter Trainingsschlaeger (z. B. I7), leer = Einstellung am PC. */
+    @Volatile var club: String = ""
     @Volatile var connected = false; private set
 
     @Volatile private var running = false
@@ -229,6 +231,7 @@ class PcLink(private val listener: Listener) {
             .put("ball_type", ballType)
             .put("exp_us", "%.1f".format(java.util.Locale.US, clip.exposureUs))
             .put("iso", clip.iso)
+            .put("club", club)
         val file = File(clip.file.parentFile, clip.file.nameWithoutExtension + ".json")
         val temp = File(file.parentFile, file.name + ".tmp")
         temp.writeText(meta.toString())

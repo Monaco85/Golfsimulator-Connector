@@ -111,7 +111,9 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
         link.captureCode = prefs.getString("code", "") ?: ""
         link.uploadPort = prefs.getInt("upload_port", 8090)
         link.role = prefs.getString("role", "hinten") ?: "hinten"
+        link.club = prefs.getString("club", "") ?: ""
         updateRoleButton()
+        updateClubButton()
         link.start(clipDir)
 
         texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -217,6 +219,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             else ui { clipText = "Zuerst mit dem Connector verbinden." }
         }
         btnRole = button("Kamera: hinten") { toggleRole() }
+        btnClub = button("") { chooseClub() }
         btnOrient = button("") { toggleOrientation() }
         btnRotate = button("Drehung") { cycleRotation() }
         btnLock = button("Belichtung/Fokus sperren") { toggleLock() }
@@ -352,6 +355,31 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
     }
 
     private lateinit var btnFps: Button
+    private lateinit var btnClub: Button
+
+    private val clubs = listOf("DR", "W3", "W5", "H4", "I4", "I5", "I6", "I7", "I8", "I9", "PW", "GW", "SW", "LW")
+
+    private fun updateClubButton() {
+        btnClub.text = if (link.club.isBlank()) "Schläger: wie PC" else "Schläger: ${link.club}"
+    }
+
+    /** Trainingsschlaeger am Handy waehlen; er wird mit jedem Clip gespeichert. */
+    private fun chooseClub() {
+        val items = (listOf("wie PC-Einstellung") + clubs).toTypedArray()
+        val current = clubs.indexOf(link.club) + 1
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Trainingsschläger")
+            .setSingleChoiceItems(items, current) { dialog, which ->
+                link.club = if (which == 0) "" else clubs[which - 1]
+                prefs.edit().putString("club", link.club).apply()
+                updateClubButton()
+                val msg = statusJson().put("type", "status")
+                Thread { link.send(msg) }.start()   // Netzwerk nicht im UI-Thread
+                dialog.dismiss()
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
     private lateinit var btnExposure: Button
 
     private fun updateExposureButton() {
@@ -826,5 +854,6 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             .put("exposure_ev", recorder.appliedEv())
             .put("exposure_us", recorder.lastExposureNs / 1000.0)
             .put("iso", recorder.lastIso)
+            .put("club", if (::link.isInitialized) link.club else "")
     }
 }

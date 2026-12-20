@@ -23,3 +23,4 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Kamera-App stellt nach dem Update einmalig auf 240 fps / 720p zurück. Wenn keine 240 fps laufen, warnt die Statusanzeige deutlich.
 - Knopf **Belichtung** in der Kamera-App ergänzt (auto, −1 EV, −2 EV). Eine kürzere Verschlusszeit verringert die Unschärfe von Schlägerkopf und Ball. Verschlusszeit und ISO erscheinen in der Statuszeile und werden mit jedem Clip gespeichert (`exp_us`, `iso`).
 - Prüfwerkzeug `tools/schlaganalyse/schlag_check.py` hinzugefügt. Es zeigt pro Clip Bildrate, Verschlusszeit, Treffmoment und Schärfe des Ballstreifens und legt Kontaktbögen um den Treffmoment an.
+- Trainingsschläger direkt in der Kamera-App wählbar (Knopf **Schläger**). Die Wahl am Handy hat Vorrang vor der PC-Einstellung, wird mit jedem Clip gespeichert und in der Statuszeile des Connectors angezeigt.

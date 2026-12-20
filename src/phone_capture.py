@@ -23,6 +23,15 @@ CAMERAS = {"hinten", "seitlich"}
 MAX_CLIP_BYTES = 128 * 1024 * 1024
 
 
+def club_code(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip().upper()
+    if match := re.fullmatch(r"([1-9])([IWH])", value):
+        value = match[2] + match[1]
+    return value if re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,15}", value) else None
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -111,6 +120,7 @@ class PhoneCapture:
         self.ball_type = ball_type
         self.trigger_source = "legacy"
         self.training_club = None
+        self.phone_clubs = {}
         self.camera_shots = {}
         self.lock = threading.Lock()
         self.upload_slots = threading.BoundedSemaphore(4)
@@ -146,7 +156,7 @@ class PhoneCapture:
                     folder.mkdir()
                     write_json(folder / "shot.json", {
                         "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
-                        "source": "camera_takeaway", "club": self.training_club, "reference": None,
+                        "source": "camera_takeaway", "club": self.current_club(), "reference": None,
                     })
                     now = time.monotonic()
                     self.camera_shots = {key: at for key, at in self.camera_shots.items() if now - at <= 12}
@@ -158,12 +168,19 @@ class PhoneCapture:
         with self.lock:
             ready = message.get("buffer_s")
             self.phones[phone] = (role, isinstance(ready, (int, float)) and ready >= 1.0)
+            self.phone_clubs[phone] = club_code(message.get("club"))
             self.send(phone, {"type": "capture_config", "ball_type": self.ball_type, "trigger_source": self.trigger_source,
                               "upload_port": self.upload.server_port})
 
     def remove_phone(self, phone):
         with self.lock:
             self.phones.pop(phone, None)
+            self.phone_clubs.pop(phone, None)
+
+    def current_club(self):
+        """Am Handy gewaehlter Schlaeger, sonst der Trainingsschlaeger aus den Einstellungen."""
+        clubs = [club for club in list(self.phone_clubs.values()) if club]
+        return clubs[-1] if clubs else self.training_club
 
     def status(self):
         with self.lock:
@@ -212,7 +229,7 @@ class PhoneCapture:
 
     def r10_reference(self, ball_data, raw_metrics):
         return {
-            "club": self.training_club or ball_data.club, "speed_unit": "mph", "angle_unit": "degrees", "spin_unit": "rpm",
+            "club": self.current_club() or ball_data.club, "speed_unit": "mph", "angle_unit": "degrees", "spin_unit": "rpm",
             "reference": json.loads(ball_data.to_json()), "r10_raw": raw_metrics,
             "reference_received_at": utc_now(),
         }
@@ -268,6 +285,7 @@ class PhoneCapture:
                     write_json(shot_path, {
                         "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": ball_type,
                         "source": {"camera": "camera_takeaway", "foam": "camera"}.get(origin, "test"),
+                        "club": club_code(query.get("club")) or self.current_club(),
                         "reference": None,
                     })
                 video_path = folder / f"{role}.mp4"

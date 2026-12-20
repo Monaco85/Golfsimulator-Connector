@@ -1,21 +1,11 @@
 """Export labeled camera sessions as portable, per-club JSONL datasets."""
 import json
 import math
-import re
 import shutil
 import tempfile
 from pathlib import Path
 
-from src.phone_capture import CAMERAS, SHOT_ID, utc_now, write_json
-
-
-def club_code(value):
-    if not isinstance(value, str):
-        return None
-    value = value.strip().upper()
-    if match := re.fullmatch(r"([1-9])([IWH])", value):
-        value = match[2] + match[1]
-    return value if re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,15}", value) else None
+from src.phone_capture import CAMERAS, SHOT_ID, club_code, utc_now, write_json  # noqa: F401
 
 
 def read_record(path):

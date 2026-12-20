@@ -21,7 +21,7 @@ class PhoneCaptureTest(unittest.TestCase):
             address = ("127.0.0.1", host.control.server_address[1])
 
             with socket.create_connection(address, timeout=3) as phone, phone.makefile("rb") as incoming:
-                status = {"type": "hello", "code": code, "role": "hinten", "buffer_s": 6}
+                status = {"type": "hello", "code": code, "role": "hinten", "buffer_s": 6, "club": "7i"}
                 phone.sendall((json.dumps(status) + "\n").encode())
                 self.assertEqual(json.loads(incoming.readline())["ball_type"], "original")
 
@@ -51,6 +51,7 @@ class PhoneCaptureTest(unittest.TestCase):
                 self.assertEqual(upload(clip), 200)
                 shot = json.loads((root / shot_id / "shot.json").read_text(encoding="utf-8"))
                 self.assertEqual((shot["ball_type"], shot["reference"]["speed"]), ("original", 109))
+                self.assertEqual(shot["club"], "I7")
                 self.assertEqual(shot["r10_raw"]["ball_metrics"]["ball_speed"], 48.7)
                 self.assertEqual((root / shot_id / "hinten.mp4").read_bytes(), clip)
                 video = json.loads((root / shot_id / "hinten.json").read_text(encoding="utf-8"))
