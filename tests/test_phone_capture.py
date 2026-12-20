@@ -21,7 +21,7 @@ class PhoneCaptureTest(unittest.TestCase):
             address = ("127.0.0.1", host.control.server_address[1])
 
             with socket.create_connection(address, timeout=3) as phone, phone.makefile("rb") as incoming:
-                status = {"type": "hello", "code": code, "role": "hinten", "buffer_s": 6}
+                status = {"type": "hello", "code": code, "role": "hinten", "buffer_s": 6, "club": "7i"}
                 phone.sendall((json.dumps(status) + "\n").encode())
                 self.assertEqual(json.loads(incoming.readline())["ball_type"], "original")
 
@@ -32,7 +32,7 @@ class PhoneCaptureTest(unittest.TestCase):
                 sample = Path(__file__).resolve().parents[2] / "tracer/samples/20261118-101835-01/clip.mp4"
                 clip = sample.read_bytes() if sample.exists() else b"\x00\x00\x00\x18ftypisom"
                 query = {"shot": shot_id, "cam": "hinten", "fps": 240, "w": 1280, "h": 720,
-                         "dur": 4.8809, "trigger": 3.6777, "delay": 0}
+                         "dur": 4.8809, "trigger": 3.6777, "delay": 0, "exp_us": "1000.0", "iso": 800}
 
                 def upload(body, supplied_code=code):
                     with_http = http.client.HTTPConnection("127.0.0.1", host.upload.server_port, timeout=5)
@@ -51,8 +51,11 @@ class PhoneCaptureTest(unittest.TestCase):
                 self.assertEqual(upload(clip), 200)
                 shot = json.loads((root / shot_id / "shot.json").read_text(encoding="utf-8"))
                 self.assertEqual((shot["ball_type"], shot["reference"]["speed"]), ("original", 109))
+                self.assertEqual(shot["club"], "I7")
                 self.assertEqual(shot["r10_raw"]["ball_metrics"]["ball_speed"], 48.7)
                 self.assertEqual((root / shot_id / "hinten.mp4").read_bytes(), clip)
+                video = json.loads((root / shot_id / "hinten.json").read_text(encoding="utf-8"))
+                self.assertEqual((video["exp_us"], video["iso"]), (1000.0, 800))
                 self.assertEqual(len(list(root.glob("*.part"))), 0)
 
                 host.ball_type = "foam"

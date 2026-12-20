@@ -7,6 +7,20 @@ Android-Quellcode liegt unter `android/`. Die signierte [Kamera-App](https://git
 3. Öffne **Golf Connector Kamera** unter Android 10 oder neuer. Verbinde Handy und PC mit demselben lokalen Netzwerk. Gib die IPv4-Adresse des PCs und den Verbindungscode ein.
 4. Warte, bis der Connector das Handy als **aufnahmebereit** anzeigt. Tippe auf **Testclip**. Unten im Connector erscheint der letzte empfangene Clip.
 
+## Bildrate und Belichtung
+
+Für die Schlägerkopf-Auswertung brauchst du **240 fps / 720p**. Der Knopf **Modus** muss „240 fps / 720p“ zeigen, und in der Statuszeile muss „gemessen 240 fps“ stehen. Erscheint dort eine Warnung wie „NUR 120 fps“, tippe auf **Modus** oder lass das Handy abkühlen.
+
+Mit **Belichtung** stellst du auto, −1 EV oder −2 EV ein. Weniger EV bedeutet eine kürzere Verschlusszeit und weniger Unschärfe, aber ein dunkleres Bild. Die Statuszeile zeigt die tatsächliche Verschlusszeit, z. B. „Verschluss 1/1000 s“. Ziel ist 1/1000 s oder kürzer. Gelingt das nicht, hilft mehr Licht auf Ball und Abschlagmatte am meisten. Tippe danach auf **Belichtung/Fokus sperren**, damit die Belichtung nicht pumpt, wenn du ins Bild trittst.
+
+Prüfe die ersten Schläge am PC mit
+
+```
+python tools/schlaganalyse/schlag_check.py appdata/phone-shots ausgabe
+```
+
+Das Skript legt pro Schlag einen Kontaktbogen um den Treffmoment und `uebersicht.csv` an. Die Spalte `ballspur_d` ist die Länge des Ballstreifens direkt nach dem Treffer in Balldurchmessern. Kleinere Werte bedeuten schärfere Bilder.
+
 ## Garmin R10 als Auslöser
 
 Wähle **Garmin R10 BT** als Launch Monitor und **Originalball** als Balltyp. Sobald der R10 einen Schlag meldet, sichert die App den Clip rückwirkend aus dem Kamerapuffer. Der Connector speichert den Clip und die originalen R10-Messwerte unter derselben Schlag-ID. Die R10-Messwerte laufen wie gewohnt zum Simulator.
@@ -22,7 +36,7 @@ Die Dateien liegen unter `appdata/phone-shots`. Falls die Verbindung scheitert, 
 ## Trainingsdaten aufnehmen und exportieren
 
 1. Wähle **Garmin R10 BT** als Launch Monitor sowie **Originalball** und für die erste Messreihe **Garmin R10** als Aufnahmeauslöser. Verbinde den R10 und die Handy-App. Warte, bis das Handy im Connector als aufnahmebereit angezeigt wird.
-2. Wähle den Schläger im Simulator oder trage unter **Hauptfenster → Handy-Schlagerkennung → Trainingsschläger** das tatsächlich verwendete Kürzel ein, z. B. `I7` oder `DR`. Ein eingetragenes Kürzel hat Vorrang und muss beim Schlägerwechsel angepasst werden. Leer übernimmt der Connector den Simulator-Schläger. Putts über den R10 sind in dieser Aufnahmefunktion nicht vorgesehen.
+2. Wähle den Schläger im Simulator oder trage unter **Hauptfenster → Handy-Schlagerkennung → Trainingsschläger** das tatsächlich verwendete Kürzel ein, z. B. `I7` oder `DR`. Einfacher geht es am Handy mit dem Knopf **Schläger**. Die Wahl am Handy hat Vorrang vor der PC-Einstellung, und der Connector zeigt sie in der Statuszeile an. Ein eingetragenes Kürzel muss beim Schlägerwechsel angepasst werden. Ist an beiden Stellen nichts gewählt, übernimmt der Connector den Simulator-Schläger. Putts über den R10 sind in dieser Aufnahmefunktion nicht vorgesehen.
 3. Schlage einen Ball nach dem anderen und warte nach dem letzten Schlag, bis die Clips angekommen sind. Klicke **Trainingsdaten exportieren** und wähle einen Zielordner.
 
 Der Export legt pro Schläger eine Datei wie `schlaeger-I7.jsonl` an. Jede Zeile enthält einen Schlag mit R10-Referenz und relativen Pfaden zu allen vorhandenen Kamera-Clips. Der Ordner `clips/` enthält die Videos. `uebersicht.json` zählt die Datensätze pro Schläger. In `zur-pruefung.jsonl` stehen Testclips, Luftballaufnahmen und Datensätze mit fehlenden Angaben samt Grund.

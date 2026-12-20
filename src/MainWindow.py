@@ -327,6 +327,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         phones, ready, last_clip = self.phone_capture.status()
         ball = BALL_TYPES[self.settings.phone_ball_type]
         text = f"Handy: {ball} · {phones} verbunden · {ready} aufnahmebereit"
+        club = self.phone_capture.current_club()
+        if club:
+            text += f" · Schläger {club}"
         if last_clip:
             text += f" · Clip: {last_clip}"
         self.phone_status.setText(text)
