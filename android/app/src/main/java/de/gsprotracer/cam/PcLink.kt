@@ -51,6 +51,7 @@ class PcLink(private val listener: Listener) {
     private var thread: Thread? = null
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val uploader = Executors.newSingleThreadExecutor()
+    private val sender = Executors.newSingleThreadExecutor()
     @Volatile private var uploadDir: File? = null
     @Volatile private var uploading = false
 
@@ -73,6 +74,7 @@ class PcLink(private val listener: Listener) {
         stop()
         scheduler.shutdownNow()
         uploader.shutdownNow()
+        sender.shutdownNow()
         previewExecutor.shutdownNow()
     }
 
@@ -202,9 +204,20 @@ class PcLink(private val listener: Listener) {
         }
     }
 
+    /**
+     * Nachricht an den PC. Geschrieben wird immer im eigenen Sende-Thread: Android verbietet
+     * Netzwerkzugriffe im UI-Thread, der Fehler hat frueher die Verbindung geschlossen.
+     */
     fun send(obj: JSONObject) {
         obj.put("code", captureCode)
         val bytes = (obj.toString() + "\n").toByteArray(Charsets.UTF_8)
+        try { sender.execute { write(bytes) } } catch (_: Exception) {}
+    }
+
+    /** Kurze Meldung fuer das Ausgabefenster des Connectors. */
+    fun event(text: String) = send(JSONObject().put("type", "event").put("text", text))
+
+    private fun write(bytes: ByteArray) {
         synchronized(writeLock) {
             val o = out ?: return
             try { o.write(bytes); o.flush() } catch (_: Exception) {

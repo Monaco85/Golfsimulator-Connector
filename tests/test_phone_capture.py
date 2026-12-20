@@ -16,7 +16,8 @@ class PhoneCaptureTest(unittest.TestCase):
         code = "42ABCDEF"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            host = PhoneCapture(root, code, "original", "127.0.0.1", 0, 0)
+            events = []
+            host = PhoneCapture(root, code, "original", "127.0.0.1", 0, 0, notify=events.append)
             self.addCleanup(host.close)
             address = ("127.0.0.1", host.control.server_address[1])
 
@@ -52,6 +53,8 @@ class PhoneCaptureTest(unittest.TestCase):
                 shot = json.loads((root / shot_id / "shot.json").read_text(encoding="utf-8"))
                 self.assertEqual((shot["ball_type"], shot["reference"]["speed"]), ("original", 109))
                 self.assertEqual(shot["club"], "I7")
+                self.assertTrue(any(text.startswith("Clip angekommen") for text in events), events)
+                self.assertTrue(any("angefordert" in text for text in events), events)
                 self.assertEqual(shot["r10_raw"]["ball_metrics"]["ball_speed"], 48.7)
                 self.assertEqual((root / shot_id / "hinten.mp4").read_bytes(), clip)
                 video = json.loads((root / shot_id / "hinten.json").read_text(encoding="utf-8"))

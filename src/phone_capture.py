@@ -97,13 +97,16 @@ class UploadHandler(BaseHTTPRequestHandler):
             finally:
                 capture.upload_slots.release()
         except (ValueError, KeyError) as error:
+            capture.notify(f"Clip abgelehnt: {error}")
             self.send_error(400, str(error))
             return
         except FileNotFoundError:
+            capture.notify("Clip abgelehnt: zugehöriger R10-Schlag unbekannt")
             self.send_error(404, "Unknown R10 shot")
             return
-        except OSError:
+        except OSError as error:
             logging.exception("Phone clip could not be stored")
+            capture.notify(f"Clip konnte nicht gespeichert werden: {error}")
             self.send_error(500)
             return
         self.send_response(200)
@@ -113,7 +116,7 @@ class UploadHandler(BaseHTTPRequestHandler):
 
 class PhoneCapture:
     def __init__(self, root, code, ball_type, bind="0.0.0.0", control_port=CONTROL_PORT,
-                 upload_port=UPLOAD_PORT):
+                 upload_port=UPLOAD_PORT, notify=None):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.code = code
@@ -121,6 +124,9 @@ class PhoneCapture:
         self.trigger_source = "legacy"
         self.training_club = None
         self.phone_clubs = {}
+        self.phone_info = {}
+        # Meldungen fuer das Ausgabefenster; wird aus Server-Threads aufgerufen
+        self.notify = notify or (lambda text: None)
         self.camera_shots = {}
         self.lock = threading.Lock()
         self.upload_slots = threading.BoundedSemaphore(4)
@@ -154,6 +160,10 @@ class PhoneCapture:
                     if folder.exists():
                         return
                     folder.mkdir()
+                    if self.ball_type == "original":
+                        self.notify(f"Kamera hat ausgelöst (Schlag {shot_id[-8:]}), R10-Werte werden 12 s lang zugeordnet")
+                    else:
+                        self.notify(f"Kamera hat ausgelöst (Luftball, Schlag {shot_id[-8:]})")
                     write_json(folder / "shot.json", {
                         "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
                         "source": "camera_takeaway", "club": self.current_club(), "reference": None,
@@ -161,6 +171,14 @@ class PhoneCapture:
                     now = time.monotonic()
                     self.camera_shots = {key: at for key, at in self.camera_shots.items() if now - at <= 12}
                     self.camera_shots[shot_id] = now
+                elif self.trigger_source != "camera":
+                    self.notify("Kameraauslösung ignoriert: Aufnahmeauslöser ist nicht „Handykamera“")
+            return
+        if message.get("type") == "event":
+            text = str(message.get("text", ""))[:200].replace("\n", " ")
+            role = self.phone_info.get(phone, ("",))[0]
+            if text:
+                self.notify(f"Handy {role}: {text}".replace("  ", " "))
             return
         role = message.get("role")
         if message.get("type") not in {"hello", "status"} or role not in ("hinten", "seitlich"):
@@ -169,6 +187,13 @@ class PhoneCapture:
             ready = message.get("buffer_s")
             self.phones[phone] = (role, isinstance(ready, (int, float)) and ready >= 1.0)
             self.phone_clubs[phone] = club_code(message.get("club"))
+            fps = message.get("fps") if isinstance(message.get("fps"), (int, float)) else 0
+            info = (role, int(fps), self.phone_clubs[phone])
+            if self.phone_info.get(phone) != info:
+                self.phone_info[phone] = info
+                size = f"{message.get('width', 0)}x{message.get('height', 0)}"
+                camera = "Kamera startet" if not fps else f"{int(fps)} fps, {size}" + ("" if fps >= 200 else " ⚠ keine 240 fps")
+                self.notify(f"Handy {role} verbunden: {camera}, Schläger {info[2] or 'wie PC'}")
             self.send(phone, {"type": "capture_config", "ball_type": self.ball_type, "trigger_source": self.trigger_source,
                               "upload_port": self.upload.server_port})
 
@@ -176,6 +201,9 @@ class PhoneCapture:
         with self.lock:
             self.phones.pop(phone, None)
             self.phone_clubs.pop(phone, None)
+            info = self.phone_info.pop(phone, None)
+        if info:
+            self.notify(f"Handy {info[0]} getrennt")
 
     def current_club(self):
         """Am Handy gewaehlter Schlaeger, sonst der Trainingsschlaeger aus den Einstellungen."""
@@ -200,16 +228,24 @@ class PhoneCapture:
                     shot.update(reference)
                     shot["reference_match"] = "single_camera_trigger_within_12s"
                     write_json(path, shot)
+                    self.notify(f"R10-Werte an Kameraschlag {shot_id[-8:]} angehängt")
                     return shot_id
-                if len(self.camera_shots) > 1:
+                if self.ball_type != "original":
+                    self.notify("R10-Schlag nicht gespeichert: Luftball eingestellt, die Kamera löst aus")
+                elif not self.camera_shots:
+                    self.notify("R10-Schlag nicht gespeichert: keine Kameraauslösung in den letzten 12 s")
+                else:
+                    self.notify("R10-Schlag nicht gespeichert: mehrere Kameraauslösungen, Zuordnung unklar")
                     self.camera_shots.clear()
             return None
         if self.trigger_source == "legacy" and self.ball_type != "original":
+            self.notify("R10-Schlag nicht gespeichert: Luftball eingestellt")
             return None
         shot_id = f"r10-{secrets.token_hex(16)}"
         with self.lock:
             phones = [phone for phone, (_, ready) in self.phones.items() if ready]
             if not phones:
+                self.notify("R10-Schlag nicht gespeichert: kein Handy aufnahmebereit")
                 return None
             folder = self.root / shot_id
             folder.mkdir()
@@ -225,6 +261,7 @@ class PhoneCapture:
                     self.send(phone, message)
                 except OSError:
                     self.phones.pop(phone, None)
+        self.notify(f"R10-Schlag {shot_id[-8:]}: Clip bei {len(phones)} Handy(s) angefordert")
         return shot_id
 
     def r10_reference(self, ball_data, raw_metrics):
@@ -292,7 +329,13 @@ class PhoneCapture:
                 if not video_path.exists():
                     write_json(folder / f"{role}.json", metadata)
                     temp_path.replace(video_path)
-                    self.last_clip = f"{BALL_TYPES[json.loads(shot_path.read_text(encoding='utf-8'))['ball_type']]} · {role} · {shot_id[-8:]}"
+                    shot = json.loads(shot_path.read_text(encoding='utf-8'))
+                    self.last_clip = f"{BALL_TYPES[shot['ball_type']]} · {role} · {shot_id[-8:]}"
+                    exposure = f", 1/{1e6 / metadata['exp_us']:.0f} s" if metadata.get("exp_us") else ""
+                    fps_warn = "" if metadata["recorded_fps"] >= 200 else " ⚠ keine 240 fps"
+                    reference = "mit R10-Werten" if shot.get("reference") else "ohne R10-Werte"
+                    self.notify(f"Clip angekommen: {self.last_clip}, {metadata['recorded_fps']:.0f} fps{exposure}, "
+                                f"Schläger {shot.get('club') or 'offen'}, {reference}{fps_warn}")
         finally:
             temp_path.unlink(missing_ok=True)
 

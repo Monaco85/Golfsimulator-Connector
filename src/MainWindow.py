@@ -37,6 +37,7 @@ class LogTableCols:
 class MainWindow(QMainWindow, Ui_MainWindow):
     training_export_finished = Signal(object, object)
     r10_simulator_shot = Signal(object)
+    phone_log = Signal(str)
     version = '1.0 (auf Basis von V1.04.51)'
     app_name = 'Golfsimulator Connector'
     good_shot_color = '#62ff00'
@@ -63,6 +64,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_phone_capture()
         self.gspro_connection = GSProConnection(self)
         self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
+        self.phone_log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Handy", text))
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
         self.putting_settings_form = PuttingForm(main_window=self)
@@ -228,6 +230,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 self.phone_capture = PhoneCapture(
                     os.path.join(self.app_paths.app_data_path, 'phone-shots'),
                     self.settings.phone_capture_code, self.settings.phone_ball_type,
+                    notify=self.phone_log.emit,
                 )
             except OSError as error:
                 logging.error("Handyverbindung konnte nicht gestartet werden: %s", error)
@@ -336,7 +339,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @Slot(object, dict)
     def capture_r10_shot(self, ball_data, raw_metrics):
-        if self.phone_capture and ball_data.good_shot and ball_data.speed > 0:
+        if not ball_data.good_shot or ball_data.speed <= 0:
+            self.log_message(LogMessageTypes.LOGS, LogMessageSystems.BLUETOOTH,
+                             "R10: Schlag erkannt, aber nicht lesbar (Ballgeschwindigkeit 0). Nichts gespeichert.")
+            return
+        self.log_message(
+            LogMessageTypes.LOGS, LogMessageSystems.BLUETOOTH,
+            "R10: Ball {:.1f} mph, VLA {:.1f}°, HLA {:.1f}°, Spin {:.0f}, Schläger {:.1f} mph".format(
+                *(float(getattr(ball_data, key, 0) or 0) for key in ("speed", "vla", "hla", "total_spin", "club_speed"))))
+        if self.phone_capture:
             try:
                 self.phone_capture.trigger_r10(ball_data, raw_metrics)
             except (OSError, ValueError):
@@ -346,6 +357,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def forward_r10_shot(self, ball_data):
         if self.phone_capture is None or self.phone_capture.trigger_source != "camera":
             self.r10_simulator_shot.emit(ball_data)
+        else:
+            self.log_message(LogMessageTypes.LOGS, LogMessageSystems.BLUETOOTH,
+                             "R10-Werte gehen im Modus „Handykamera“ nicht an den Simulator")
 
     def __setup_launch_monitor(self):
         if self.settings_form.prev_device_id != self.settings.device_id:

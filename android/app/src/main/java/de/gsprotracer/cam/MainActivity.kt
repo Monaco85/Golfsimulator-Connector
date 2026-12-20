@@ -373,8 +373,8 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
                 link.club = if (which == 0) "" else clubs[which - 1]
                 prefs.edit().putString("club", link.club).apply()
                 updateClubButton()
-                val msg = statusJson().put("type", "status")
-                Thread { link.send(msg) }.start()   // Netzwerk nicht im UI-Thread
+                link.send(statusJson().put("type", "status"))
+                link.event("Schläger am Handy: ${link.club.ifBlank { "wie PC-Einstellung" }}")
                 dialog.dismiss()
             }
             .setNegativeButton("Abbrechen", null)
@@ -594,6 +594,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
     private fun startDeparture() {
         if (markBall || ballPoint != null) {
             resetDeparture()
+            link.event("Kameraauslösung abgebrochen")
             ui { clipText = "Kameraauslösung abgebrochen." }
             return
         }
@@ -618,6 +619,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
         markBall = false
         departure.reset()
         ballMarker.invalidate()
+        link.event(if (triggerSource == "camera") "Ansprechposition markiert" else "Luftball markiert")
         ui { clipText = if (triggerSource == "camera") "Markierte Stelle kurz frei lassen."
             else "Ball ruhig liegen lassen. Sobald der Kreis grün ist, schlagen." }
     }
@@ -670,7 +672,10 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             ballMarker.invalidate()
             when (current) {
                 ClubAddress.State.WAITING -> ui { clipText = "Schlägerkopf hinter dem Ball kurz ruhig halten." }
-                ClubAddress.State.ADDRESSED -> ui { clipText = "Ansprechen erkannt. Jetzt ausholen." }
+                ClubAddress.State.ADDRESSED -> {
+                    link.event("Ansprechen erkannt")
+                    ui { clipText = "Ansprechen erkannt. Jetzt ausholen." }
+                }
                 ClubAddress.State.TAKEAWAY -> {
                     val id = newShotId("camera")
                     resetDeparture()
@@ -684,9 +689,12 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
         val wasReady = departure.ready
         if (departure.detect(patch)) {
             resetDeparture()
-            onTrigger(newShotId("foam"), 3.0, 0.8, 0.0)
+            val id = newShotId("foam")
+            link.event("Luftball-Abflug erkannt, Clip ${id.takeLast(8)} wird geschnitten")
+            onTrigger(id, 3.0, 0.8, 0.0)
         } else if (!wasReady && departure.ready) {
             ballMarker.invalidate()
+            link.event("Luftball bereit")
             ui { clipText = "Bereit. Luftball schlagen." }
         }
     }
@@ -794,11 +802,13 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             ui { clipText = "Clip gespeichert, Metadaten konnten nicht geschrieben werden." }
             return
         }
+        link.event("Clip ${clip.shotId.takeLast(8)} fertig (%.1f s, %.0f fps), wird gesendet".format(clip.durationSec, clip.recordedFps))
         ui { clipText = "Clip ${clip.shotId}: %.2f s gespeichert".format(clip.durationSec) }
     }
 
     override fun onClipFailed(shotId: String, reason: String) {
         clipModes.remove(shotId)
+        link.event("Clip ${shotId.takeLast(8)} fehlgeschlagen: $reason")
         ui { clipText = "Clip $shotId: $reason" }
     }
 
@@ -808,7 +818,10 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             shotId.startsWith("foam-") -> "foam"
             else -> ballType
         }
-        if (mode.isBlank()) return
+        if (mode.isBlank()) {
+            link.event("Auslöser für ${shotId.takeLast(8)} ignoriert: Balltyp unbekannt (Verbindung?)")
+            return
+        }
         clipModes[shotId] = mode
         recorder.requestClip(shotId, pre, post, delay, clipDir)
         ui { flashBorder(); clipText = "Clip wird geschnitten …" }
