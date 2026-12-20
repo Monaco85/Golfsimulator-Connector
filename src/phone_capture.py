@@ -236,6 +236,13 @@ class PhoneCapture:
                 or not 1 <= metadata["w"] <= 8192 or not 1 <= metadata["h"] <= 8192):
             raise ValueError("Invalid video metadata")
         metadata.update({"cam": role, "device": query.get("device", "")[:120], "received_at": utc_now()})
+        for key, cast, upper in (("exp_us", float, 1e6), ("iso", int, 100000)):
+            try:
+                value = cast(float(query[key]))
+            except (KeyError, ValueError):
+                continue
+            if math.isfinite(value) and 0 < value <= upper:
+                metadata[key] = value
         tmp = tempfile.NamedTemporaryFile(dir=self.root, suffix=".part", delete=False)
         temp_path = Path(tmp.name)
         try:

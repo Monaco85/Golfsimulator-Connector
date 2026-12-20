@@ -227,6 +227,8 @@ class PcLink(private val listener: Listener) {
             .put("device", device)
             .put("cam", role)
             .put("ball_type", ballType)
+            .put("exp_us", "%.1f".format(java.util.Locale.US, clip.exposureUs))
+            .put("iso", clip.iso)
         val file = File(clip.file.parentFile, clip.file.nameWithoutExtension + ".json")
         val temp = File(file.parentFile, file.name + ".tmp")
         temp.writeText(meta.toString())

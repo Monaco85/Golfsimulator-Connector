@@ -67,6 +67,9 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
         val durationSec: Double,
         val triggerTimeSec: Double,
         val delaySec: Double,
+        /** Belichtungszeit und ISO laut Kamera beim Schneiden des Clips (0 = unbekannt). */
+        val exposureUs: Double = 0.0,
+        val iso: Int = 0,
     )
 
     private class Sample(val data: ByteArray, val ptsUs: Long, val key: Boolean)
@@ -101,6 +104,31 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
     /** Zoom (Android 11+). < 1.0 = Weitwinkel, nur wenn das Handy es fuer Fremd-Apps anbietet. */
     @Volatile var zoomRatio = 1f
     @Volatile var zoomRange: Range<Float>? = null; private set
+    /**
+     * Belichtungskorrektur in EV (0 = automatisch). Negativ = kuerzere Belichtung, weniger
+     * Bewegungsunschaerfe am Schlaegerkopf. Feste Verschlusszeiten ignorieren High-Speed-Sessions,
+     * die Korrektur ist dort erlaubt.
+     */
+    @Volatile var exposureEv = 0
+    /** Tatsaechliche Belichtung laut Kamera (letztes Bild). */
+    @Volatile var lastExposureNs = 0L; private set
+    @Volatile var lastIso = 0; private set
+    private var aeCompRange: Range<Int>? = null
+    private var aeCompStepEv = 0.0
+
+    fun setExposureEv(ev: Int) {
+        camHandler.post { exposureEv = ev; applyRepeating() }
+    }
+
+    /** Tatsaechlich eingestellte Korrektur in EV (durch das Handy begrenzt). */
+    fun appliedEv(): Double {
+        val r = aeCompRange ?: return 0.0
+        if (aeCompStepEv <= 0) return 0.0
+        return aeIndex(r) * aeCompStepEv
+    }
+
+    private fun aeIndex(r: Range<Int>): Int =
+        if (aeCompStepEv <= 0) 0 else Math.round(exposureEv / aeCompStepEv).toInt().coerceIn(r.lower, r.upper)
 
     fun setZoom(ratio: Float) {
         camHandler.post { zoomRatio = ratio; applyRepeating() }
@@ -128,6 +156,8 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
     private var maxAfRegions = 0
     private val afCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastExposureNs = it }
+            result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastIso = it }
             afState = when (result.get(CaptureResult.CONTROL_AF_STATE)) {
                 CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED -> "scharf (fest)"
                 CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> "NICHT scharf (fest)"
@@ -193,6 +223,7 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
         if (android.os.Build.VERSION.SDK_INT >= 30 && zr != null) {
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio.coerceIn(zr.lower, zr.upper))
         }
+        aeCompRange?.let { b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, aeIndex(it)) }
         b.set(CaptureRequest.CONTROL_AE_LOCK, locked)
         b.set(CaptureRequest.CONTROL_AWB_LOCK, locked)
         val fp = focusPoint
@@ -356,6 +387,8 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
                 manager.getCameraCharacteristics(m.cameraId).let { ch ->
                     activeArray = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
                     maxAfRegions = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+                    aeCompRange = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                    aeCompStepEv = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: 0.0
                 }
                 zoomRange = if (android.os.Build.VERSION.SDK_INT >= 30)
                     manager.getCameraCharacteristics(m.cameraId).get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
@@ -639,6 +672,8 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
                 durationSec = (samples.last().ptsUs - first) / 1e6,
                 triggerTimeSec = (trigPts - first) / 1e6,
                 delaySec = delay,
+                exposureUs = lastExposureNs / 1000.0,
+                iso = lastIso,
             )
         )
     }

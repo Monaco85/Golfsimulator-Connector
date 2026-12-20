@@ -20,3 +20,6 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 
 - Trainingsschläger für Aufnahmen auswählbar gemacht. Trainingsdaten je Schläger als JSONL mit MP4-Clips, R10-Referenzen, Videometadaten und separater Prüfliste exportiert.
 - Misshits im Connector nachträglich markierbar gemacht. Bestätigte Misshits werden auch ohne R10-Messung mit Schläger und Video exportiert.
+- Kamera-App stellt nach dem Update einmalig auf 240 fps / 720p zurück. Wenn keine 240 fps laufen, warnt die Statusanzeige deutlich.
+- Knopf **Belichtung** in der Kamera-App ergänzt (auto, −1 EV, −2 EV). Eine kürzere Verschlusszeit verringert die Unschärfe von Schlägerkopf und Ball. Verschlusszeit und ISO erscheinen in der Statuszeile und werden mit jedem Clip gespeichert (`exp_us`, `iso`).
+- Prüfwerkzeug `tools/schlaganalyse/schlag_check.py` hinzugefügt. Es zeigt pro Clip Bildrate, Verschlusszeit, Treffmoment und Schärfe des Ballstreifens und legt Kontaktbögen um den Treffmoment an.

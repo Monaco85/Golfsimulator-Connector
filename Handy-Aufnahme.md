@@ -7,6 +7,20 @@ Android-Quellcode liegt unter `android/`. Die signierte [Kamera-App](https://git
 3. Öffne **Golf Connector Kamera** unter Android 10 oder neuer. Verbinde Handy und PC mit demselben lokalen Netzwerk. Gib die IPv4-Adresse des PCs und den Verbindungscode ein.
 4. Warte, bis der Connector das Handy als **aufnahmebereit** anzeigt. Tippe auf **Testclip**. Unten im Connector erscheint der letzte empfangene Clip.
 
+## Bildrate und Belichtung
+
+Für die Schlägerkopf-Auswertung brauchst du **240 fps / 720p**. Der Knopf **Modus** muss „240 fps / 720p“ zeigen, und in der Statuszeile muss „gemessen 240 fps“ stehen. Erscheint dort eine Warnung wie „NUR 120 fps“, tippe auf **Modus** oder lass das Handy abkühlen.
+
+Mit **Belichtung** stellst du auto, −1 EV oder −2 EV ein. Weniger EV bedeutet eine kürzere Verschlusszeit und weniger Unschärfe, aber ein dunkleres Bild. Die Statuszeile zeigt die tatsächliche Verschlusszeit, z. B. „Verschluss 1/1000 s“. Ziel ist 1/1000 s oder kürzer. Gelingt das nicht, hilft mehr Licht auf Ball und Abschlagmatte am meisten. Tippe danach auf **Belichtung/Fokus sperren**, damit die Belichtung nicht pumpt, wenn du ins Bild trittst.
+
+Prüfe die ersten Schläge am PC mit
+
+```
+python tools/schlaganalyse/schlag_check.py appdata/phone-shots ausgabe
+```
+
+Das Skript legt pro Schlag einen Kontaktbogen um den Treffmoment und `uebersicht.csv` an. Die Spalte `ballspur_d` ist die Länge des Ballstreifens direkt nach dem Treffer in Balldurchmessern. Kleinere Werte bedeuten schärfere Bilder.
+
 ## Garmin R10 als Auslöser
 
 Wähle **Garmin R10 BT** als Launch Monitor und **Originalball** als Balltyp. Sobald der R10 einen Schlag meldet, sichert die App den Clip rückwirkend aus dem Kamerapuffer. Der Connector speichert den Clip und die originalen R10-Messwerte unter derselben Schlag-ID. Die R10-Messwerte laufen wie gewohnt zum Simulator.

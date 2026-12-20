@@ -87,6 +87,11 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             prefs.edit().putBoolean("portrait", false).putInt("maxFps", HighSpeedRecorder.TARGET_FPS)
                 .putBoolean("landscape_v2", true).apply()
         }
+        // Einmalig: zurueck auf 240 fps / 720p und kuerzere Belichtung (neue Aufnahmeserie)
+        if (!prefs.getBoolean("fps240_v3", false)) {
+            prefs.edit().putInt("maxFps", HighSpeedRecorder.TARGET_FPS).putInt("exposure_ev", -1)
+                .putBoolean("fps240_v3", true).apply()
+        }
         applyOrientation()
         clipDir = File(getExternalFilesDir(null) ?: filesDir, "clips").apply { mkdirs() }
 
@@ -100,6 +105,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
         updateFocusButton()
         recorder.maxFps = prefs.getInt("maxFps", HighSpeedRecorder.TARGET_FPS)
         recorder.zoomRatio = prefs.getFloat("zoom", 1f)
+        recorder.exposureEv = prefs.getInt("exposure_ev", -1)
         link = PcLink(this)
         link.host = prefs.getString("host", "") ?: ""
         link.captureCode = prefs.getString("code", "") ?: ""
@@ -119,6 +125,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
         }
         updateRotateButton()
         updateFpsButton()
+        updateExposureButton()
         applyOrientation()
         refreshStatus()
         val ticker = object : Runnable {
@@ -215,6 +222,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
         btnLock = button("Belichtung/Fokus sperren") { toggleLock() }
         btnFocus = button("Fokus: automatisch") { focusButton() }
         btnFps = button("") { toggleFps() }
+        btnExposure = button("") { cycleExposure() }
         btnZoom = button("Weitwinkel") { toggleZoom() }.apply { visibility = View.GONE }
         btnDim = button("Display dimmen") { toggleDim() }
         button("Update") { showUpdateDialog() }
@@ -344,6 +352,20 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
     }
 
     private lateinit var btnFps: Button
+    private lateinit var btnExposure: Button
+
+    private fun updateExposureButton() {
+        val ev = recorder.exposureEv
+        btnExposure.text = if (ev == 0) "Belichtung: auto" else "Belichtung: $ev EV (kürzer)"
+    }
+
+    /** 0 -> -1 -> -2 -> 0 EV. Weniger EV = kuerzere Verschlusszeit = schaerferer Schlaegerkopf, dunkleres Bild. */
+    private fun cycleExposure() {
+        val ev = when (recorder.exposureEv) { 0 -> -1; -1 -> -2; else -> 0 }
+        prefs.edit().putInt("exposure_ev", ev).apply()
+        recorder.setExposureEv(ev)
+        updateExposureButton()
+    }
     private lateinit var btnZoom: Button
 
     private fun updateFpsButton() {
@@ -694,7 +716,16 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
 
     private fun refreshStatus() {
         val m = recorder.mode
-        val fpsLine = if (m != null) "gemessen %.0f fps · Puffer %.1f s".format(recorder.measuredFps, recorder.bufferedSeconds()) else ""
+        val fpsLine = if (m != null) {
+            val exp = recorder.lastExposureNs
+            val expText = if (exp > 0) " · Verschluss 1/%.0f s · ISO %d".format(1e9 / exp, recorder.lastIso) else ""
+            val warn = when {
+                !m.highSpeed || m.fps < 200 -> "\n⚠ NUR ${m.fps} fps – 240 fps nicht aktiv! Modus-Knopf prüfen."
+                recorder.measuredFps in 1.0..200.0 -> "\n⚠ gemessen nur %.0f fps (Handy zu warm/zu dunkel?)".format(recorder.measuredFps)
+                else -> ""
+            }
+            "gemessen %.0f fps · Puffer %.1f s".format(recorder.measuredFps, recorder.bufferedSeconds()) + expText + warn
+        } else ""
         val temp = batteryTemp()?.let { "Akku %.0f °C".format(it) + if (it >= 43) "  ⚠ zu warm!" else "" } ?: ""
         val pending = link.pendingCount()
         status.text = listOf(
@@ -792,5 +823,8 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
             .put("role", if (::link.isInitialized) link.role else "hinten")
             .put("focus", if (recorder.focusPoint != null) "ball" else "auto")
             .put("af", recorder.afState)
+            .put("exposure_ev", recorder.appliedEv())
+            .put("exposure_us", recorder.lastExposureNs / 1000.0)
+            .put("iso", recorder.lastIso)
     }
 }
