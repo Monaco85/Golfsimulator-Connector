@@ -26,29 +26,36 @@ class SimulatorConnectionTest(unittest.TestCase):
                 "auto_start_all_apps": "No", "ip_address": "127.0.0.1",
                 "port": server.getsockname()[1], "api_version": "1",
                 "device_id": "Garmin R10 BT", "units": "Yards", "gspro_path": "",
-                "default_device": "None",
+                "default_device": "None", "phone_capture_enabled": False,
             }), encoding="utf-8")
             window = None
             try:
                 window = MainWindow(app)
                 connection = window.gspro_connection
                 with patch.object(QMessageBox, "warning") as warning:
-                    connection.connect_to_gspro()
-                    self.pump(app, lambda: warning.called)
-                    self.assertTrue(window.gspro_connect_button.isEnabled())
+                    # Beim Programmstart läuft der Simulator noch nicht: der Connector wartet, ohne Meldungsfenster
+                    self.pump(app, lambda: window.gspro_status_label.text() == "Warte auf Simulator")
+                    self.assertFalse(connection.connected)
+                    # Sobald der Simulator seinen Anschluss öffnet, verbindet sich der Connector von selbst
                     server.listen()
-                    connection.connect_to_gspro()
-                    self.pump(app, lambda: connection.connected)
+                    self.pump(app, lambda: connection.connected, seconds=10)
                     client, _ = server.accept()
                     client.close()
+                    self.assertFalse(warning.called)
             finally:
                 if window:
                     window.close()
                 logging.shutdown()
                 os.chdir(previous)
 
-    def pump(self, app, done):
-        deadline = time.monotonic() + 5
+    def test_shot_without_connection_is_not_reported_as_sent(self):
+        from src.gspro_connect import GSProConnect
+        from src.custom_exception import GSProNotConnected
+        with self.assertRaises(GSProNotConnected):
+            GSProConnect("Garmin R10 BT", "Yards", "1").launch_ball(object())
+
+    def pump(self, app, done, seconds=5):
+        deadline = time.monotonic() + seconds
         while not done() and time.monotonic() < deadline:
             app.processEvents()
             time.sleep(0.01)

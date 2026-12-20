@@ -6,7 +6,8 @@ from datetime import datetime
 from threading import Thread
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QShowEvent, QFont, QColor, QPalette
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTableWidgetItem, QTextEdit, QHBoxLayout
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QTableWidgetItem, QTextEdit)
 from src.SettingsForm import SettingsForm
 from src.MainWindow_ui import Ui_MainWindow
 from src.appdata import AppDataPaths
@@ -54,14 +55,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_logging()
         self.settings = Settings(self.app_paths)
         self.phone_capture = None
-        self.phone_status = QLabel()
-        self.statusBar().addPermanentWidget(self.phone_status)
-        mark_misshit_button = QPushButton("Misshit markieren")
-        self.statusBar().addPermanentWidget(mark_misshit_button)
-        mark_misshit_button.clicked.connect(self.__mark_misshit)
-        self.training_export_button = QPushButton("Trainingsdaten exportieren")
-        self.statusBar().addPermanentWidget(self.training_export_button)
-        self.training_export_button.clicked.connect(self.__export_training_data)
+        self.__setup_phone_group()
         self.training_export_finished.connect(self.__training_export_finished)
         self.phone_timer = QTimer(self)
         self.phone_timer.timeout.connect(self.__update_phone_status)
@@ -144,10 +138,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__find_edit_fields()
 
     def __auto_start(self):
+        # Der Connector startet The Clubhouse und verbindet sich gleich beim Programmstart, ohne auf einen Platz zu warten
+        self.gspro_connection.gspro_start(self.settings)
+        self.gspro_connection.wait_for_simulator()
         if self.settings.auto_start_all_apps == 'Yes':
-            if len(self.settings.gspro_path) > 0 and len(self.settings.grspo_window_name) and os.path.exists(self.settings.gspro_path):
-                self.log_message(LogMessageTypes.LOG_WINDOW, LogMessageSystems.CONNECTOR, f'Starting Golfsimulator')
-                self.gspro_connection.gspro_start(self.settings, True)
             if self.settings.device_id != LaunchMonitor.RELAY_SERVER and \
                     self.settings.device_id != LaunchMonitor.MLM2PRO_BT and \
                     self.settings.device_id != LaunchMonitor.R10_BT and \
@@ -169,6 +163,60 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         # Reload updated settings
         self.settings.load()
         self.__setup_launch_monitor()
+        self.__setup_phone_capture()
+
+    def __setup_phone_group(self):
+        """Handy-Schlagerkennung als eigener Block im Hauptfenster; Änderungen gelten und speichern sofort."""
+        group = QGroupBox("Handy-Schlagerkennung", self.connector_tab)
+        form = QFormLayout(group)
+        self.phone_enabled = QCheckBox("Handyverbindung im lokalen WLAN erlauben")
+        self.phone_enabled.setChecked(self.settings.phone_capture_enabled)
+        self.phone_ball_type = QComboBox()
+        for value, label in BALL_TYPES.items():
+            self.phone_ball_type.addItem(label, value)
+        self.phone_ball_type.setCurrentIndex(max(0, self.phone_ball_type.findData(self.settings.phone_ball_type)))
+        self.phone_trigger = QComboBox()
+        self.phone_trigger.addItem("Garmin R10", "r10")
+        self.phone_trigger.addItem("Handykamera", "camera")
+        self.phone_trigger.setCurrentIndex(max(0, self.phone_trigger.findData(self.settings.phone_trigger_source)))
+        self.phone_training_club = QLineEdit(self.settings.phone_training_club)
+        self.phone_training_club.setPlaceholderText("z. B. I7 · leer = Simulator")
+        self.phone_code = QLineEdit(self.settings.phone_capture_code, readOnly=True)
+        self.phone_status = QLabel()
+        self.phone_status.setWordWrap(True)
+        buttons = QHBoxLayout()
+        mark_misshit_button = QPushButton("Misshit markieren")
+        mark_misshit_button.clicked.connect(self.__mark_misshit)
+        self.training_export_button = QPushButton("Trainingsdaten exportieren")
+        self.training_export_button.clicked.connect(self.__export_training_data)
+        buttons.addWidget(mark_misshit_button)
+        buttons.addWidget(self.training_export_button)
+        form.addRow(self.phone_enabled)
+        form.addRow("Balltyp", self.phone_ball_type)
+        form.addRow("Aufnahmeauslöser", self.phone_trigger)
+        form.addRow("Trainingsschläger", self.phone_training_club)
+        form.addRow("Verbindungscode", self.phone_code)
+        form.addRow(self.phone_status)
+        form.addRow(buttons)
+        self.horizontalLayout_8.addWidget(group)
+        self.phone_enabled.toggled.connect(self.__phone_settings_changed)
+        self.phone_ball_type.currentIndexChanged.connect(self.__phone_settings_changed)
+        self.phone_trigger.currentIndexChanged.connect(self.__phone_settings_changed)
+        self.phone_training_club.editingFinished.connect(self.__phone_settings_changed)
+
+    def __phone_settings_changed(self, *_):
+        text = self.phone_training_club.text().strip()
+        club = club_code(text) if text else ''
+        if text and not club:
+            QMessageBox.warning(self, "Trainingsschläger", "Bitte ein Kürzel wie I7, PW oder DR eingeben.")
+            self.phone_training_club.setText(self.settings.phone_training_club)
+            return
+        self.phone_training_club.setText(club)
+        self.settings.phone_capture_enabled = self.phone_enabled.isChecked()
+        self.settings.phone_ball_type = self.phone_ball_type.currentData()
+        self.settings.phone_trigger_source = self.phone_trigger.currentData()
+        self.settings.phone_training_club = club
+        self.settings.save()
         self.__setup_phone_capture()
 
     def __setup_phone_capture(self):
@@ -357,7 +405,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def __gspro_connect(self):
         if self.gspro_connection.connected:
-            self.gspro_connection.disconnect_from_gspro()
+            self.gspro_connection.disconnect_by_user()
         else:
             self.gspro_connection.connect_to_gspro()
 

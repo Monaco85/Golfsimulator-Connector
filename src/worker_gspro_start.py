@@ -30,8 +30,6 @@ class WorkerGSProStart(WorkerBase):
                 socket.create_connection((self.settings.ip_address, int(self.settings.port)), 1).close()
                 running = True
                 self.gspro_started.emit()
-            except Exception as e:
-                if count >= 1800:  # Zeit, um im Startmenü einen Platz zu wählen
-                    timeout = True
-                    self.error.emit(e)
+            except Exception:
+                pass  # weiter warten, bis der Simulator seinen Anschluss geöffnet hat
         self.finished.emit()

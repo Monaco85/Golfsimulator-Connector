@@ -20,3 +20,6 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 
 - Trainingsschläger für Aufnahmen auswählbar gemacht. Trainingsdaten je Schläger als JSONL mit MP4-Clips, R10-Referenzen, Videometadaten und separater Prüfliste exportiert.
 - Misshits im Connector nachträglich markierbar gemacht. Bestätigte Misshits werden auch ohne R10-Messung mit Schläger und Video exportiert.
+- Der Connector startet The Clubhouse beim Programmstart und verbindet sich sofort. Er wartet ohne Zeitlimit, bis der Simulator seinen Anschluss öffnet, und verbindet sich nach jedem Abbruch von selbst neu, bis man auf Disconnect klickt.
+- Schläge ohne Verbindung werden als „nicht gesendet“ protokolliert statt als „Success“. Eine vom Simulator geschlossene Verbindung wird erkannt; vorher lief die Abfrage dabei in einer Endlosschleife.
+- Handy-Schlagerkennung aus dem Einstellungsfenster ins Hauptfenster verschoben, mit Misshit- und Exportknopf. Änderungen gelten und speichern sofort.

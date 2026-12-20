@@ -3,7 +3,7 @@
 Android-Quellcode liegt unter `android/`. Die signierte [Kamera-App](https://github.com/Monaco85/Golfsimulator-Connector/releases/tag/connector-cam-latest) einmal aus diesem Repository installieren. Der Update-Dialog benötigt einen Fine-grained GitHub-Token für **Golfsimulator-Connector** mit **Contents: Read-only**, solange das Repository privat ist.
 
 1. Entpacke die Windows-ZIP vollständig und starte `Golfsimulator-Connector.exe` aus dem entpackten Ordner. Beim ersten Start kannst du die Einstellungen deines bisherigen Connectors übernehmen.
-2. Öffne im Connector **Settings → Handy-Schlagerkennung**. Erlaube die Handyverbindung, wähle den Balltyp und stelle **Aufnahmeauslöser** auf **Garmin R10** oder **Handykamera**. Den Verbindungscode findest du im selben Fenster.
+2. Im Hauptfenster des Connectors steht der Block **Handy-Schlagerkennung**; Änderungen gelten sofort. Erlaube die Handyverbindung, wähle den Balltyp und stelle **Aufnahmeauslöser** auf **Garmin R10** oder **Handykamera**. Den Verbindungscode findest du im selben Fenster.
 3. Öffne **Golf Connector Kamera** unter Android 10 oder neuer. Verbinde Handy und PC mit demselben lokalen Netzwerk. Gib die IPv4-Adresse des PCs und den Verbindungscode ein.
 4. Warte, bis der Connector das Handy als **aufnahmebereit** anzeigt. Tippe auf **Testclip**. Unten im Connector erscheint der letzte empfangene Clip.
 
@@ -22,7 +22,7 @@ Die Dateien liegen unter `appdata/phone-shots`. Falls die Verbindung scheitert, 
 ## Trainingsdaten aufnehmen und exportieren
 
 1. Wähle **Garmin R10 BT** als Launch Monitor sowie **Originalball** und für die erste Messreihe **Garmin R10** als Aufnahmeauslöser. Verbinde den R10 und die Handy-App. Warte, bis das Handy im Connector als aufnahmebereit angezeigt wird.
-2. Wähle den Schläger im Simulator oder trage unter **Settings → Handy-Schlagerkennung → Trainingsschläger** das tatsächlich verwendete Kürzel ein, z. B. `I7` oder `DR`. Ein eingetragenes Kürzel hat Vorrang und muss beim Schlägerwechsel angepasst werden. Leer übernimmt der Connector den Simulator-Schläger. Putts über den R10 sind in dieser Aufnahmefunktion nicht vorgesehen.
+2. Wähle den Schläger im Simulator oder trage unter **Hauptfenster → Handy-Schlagerkennung → Trainingsschläger** das tatsächlich verwendete Kürzel ein, z. B. `I7` oder `DR`. Ein eingetragenes Kürzel hat Vorrang und muss beim Schlägerwechsel angepasst werden. Leer übernimmt der Connector den Simulator-Schläger. Putts über den R10 sind in dieser Aufnahmefunktion nicht vorgesehen.
 3. Schlage einen Ball nach dem anderen und warte nach dem letzten Schlag, bis die Clips angekommen sind. Klicke **Trainingsdaten exportieren** und wähle einen Zielordner.
 
 Der Export legt pro Schläger eine Datei wie `schlaeger-I7.jsonl` an. Jede Zeile enthält einen Schlag mit R10-Referenz und relativen Pfaden zu allen vorhandenen Kamera-Clips. Der Ordner `clips/` enthält die Videos. `uebersicht.json` zählt die Datensätze pro Schläger. In `zur-pruefung.jsonl` stehen Testclips, Luftballaufnahmen und Datensätze mit fehlenden Angaben samt Grund.
