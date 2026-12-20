@@ -363,7 +363,7 @@ class MainActivity : Activity(), HighSpeedRecorder.Listener, PcLink.Listener {
     private fun cycleExposure() {
         val ev = when (recorder.exposureEv) { 0 -> -1; -1 -> -2; else -> 0 }
         prefs.edit().putInt("exposure_ev", ev).apply()
-        recorder.setExposureEv(ev)
+        recorder.changeExposureEv(ev)
         updateExposureButton()
     }
     private lateinit var btnZoom: Button

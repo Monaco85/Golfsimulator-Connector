@@ -116,7 +116,7 @@ class HighSpeedRecorder(private val context: Context, private val listener: List
     private var aeCompRange: Range<Int>? = null
     private var aeCompStepEv = 0.0
 
-    fun setExposureEv(ev: Int) {
+    fun changeExposureEv(ev: Int) {
         camHandler.post { exposureEv = ev; applyRepeating() }
     }
 
