@@ -19,3 +19,4 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 ## 20. Dezember 2026
 
 - Trainingsschläger für Aufnahmen auswählbar gemacht. Trainingsdaten je Schläger als JSONL mit MP4-Clips, R10-Referenzen, Videometadaten und separater Prüfliste exportiert.
+- Misshits im Connector nachträglich markierbar gemacht. Bestätigte Misshits werden auch ohne R10-Messung mit Schläger und Video exportiert.

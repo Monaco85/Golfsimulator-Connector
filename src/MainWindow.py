@@ -6,7 +6,7 @@ from datetime import datetime
 from threading import Thread
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QShowEvent, QFont, QColor, QPalette
-from PySide6.QtWidgets import QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTableWidgetItem, QTextEdit, QHBoxLayout
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTableWidgetItem, QTextEdit, QHBoxLayout
 from src.SettingsForm import SettingsForm
 from src.MainWindow_ui import Ui_MainWindow
 from src.appdata import AppDataPaths
@@ -16,14 +16,14 @@ from src.device_launch_monitor_bluetooth_r10 import DeviceLaunchMonitorBluetooth
 from src.device_launch_monitor_relay_server import DeviceLaunchMonitorRelayServer
 from src.devices import Devices
 from src.log_message import LogMessage, LogMessageSystems, LogMessageTypes
-from src.phone_capture import BALL_TYPES, PhoneCapture
+from src.phone_capture import BALL_TYPES, CAMERAS, PhoneCapture
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
 from src.PuttingForm import PuttingForm
 from src.gspro_connection import GSProConnection
 from src.device_launch_monitor_screenshot import DeviceLaunchMonitorScreenshot
 from src.putting import Putting
-from src.training_export import club_code, export_training_data
+from src.training_export import club_code, export_training_data, read_record, recorded_shots, save_shot_outcome
 
 
 @dataclass
@@ -56,6 +56,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_capture = None
         self.phone_status = QLabel()
         self.statusBar().addPermanentWidget(self.phone_status)
+        mark_misshit_button = QPushButton("Misshit markieren")
+        self.statusBar().addPermanentWidget(mark_misshit_button)
+        mark_misshit_button.clicked.connect(self.__mark_misshit)
         self.training_export_button = QPushButton("Trainingsdaten exportieren")
         self.statusBar().addPermanentWidget(self.training_export_button)
         self.training_export_button.clicked.connect(self.__export_training_data)
@@ -190,6 +193,51 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.phone_capture.training_club = club_code(self.settings.phone_training_club)
         self.__update_phone_status()
 
+    def __mark_misshit(self):
+        source = os.path.join(self.app_paths.app_data_path, "phone-shots")
+        captures = []
+        for folder in recorded_shots(source):
+            if not any((folder / f"{role}.mp4").is_file() for role in CAMERAS):
+                continue
+            shot = read_record(folder / "shot.json")
+            mark = read_record(folder / "annotation.json")
+            captures.append((shot.get("received_at") or "", folder, shot, mark))
+        if not captures:
+            QMessageBox.information(self, "Misshits", "Es ist noch kein Handyclip angekommen.")
+            return
+        choices = {}
+        for at, folder, shot, mark in sorted(captures, reverse=True)[:50]:
+            club = mark.get("club") or shot.get("club") or "Schläger offen"
+            status = " · Misshit" if mark.get("outcome") == "misshit" else ""
+            choices[f"{at} · {club}{status} · {folder.name[-8:]}"] = (folder, club, mark)
+        selection, ok = QInputDialog.getItem(self, "Misshits", "Aufnahme wählen (neueste zuerst)",
+                                             list(choices), 0, False)
+        if not ok:
+            return
+        folder, previous_club, mark = choices[selection]
+        if mark.get("outcome") == "misshit":
+            action, ok = QInputDialog.getItem(self, "Misshit", "Markierung bearbeiten",
+                                              ["Schläger korrigieren", "Markierung entfernen"], 0, False)
+            if not ok:
+                return
+            if action == "Markierung entfernen":
+                try:
+                    save_shot_outcome(folder, "unmarked")
+                except (OSError, ValueError) as error:
+                    QMessageBox.warning(self, "Misshit", str(error))
+                return
+        default = club_code(previous_club) or club_code(self.settings.phone_training_club)
+        if not default:
+            default = club_code(self.gspro_connection.current_club) or ""
+        club, ok = QInputDialog.getText(self, "Misshit markieren", "Tatsächlich benutzter Schläger", text=default)
+        if ok:
+            try:
+                save_shot_outcome(folder, "misshit", club)
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, "Misshit", str(error))
+                return
+            self.statusBar().showMessage(f"Misshit für {club_code(club)} gespeichert", 5000)
+
     def __export_training_data(self):
         destination = QFileDialog.getExistingDirectory(self, "Zielordner für Trainingsdaten auswählen")
         if not destination:
@@ -218,8 +266,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             return
         folder, summary = result
         counts = ", ".join(f"{club}: {count}" for club, count in summary["shots_by_club"].items())
+        misshits = sum(summary["misshits_by_club"].values())
         QMessageBox.information(self, "Trainingsdaten",
                                 f"{folder}\n\nSchläge pro Schläger: {counts or 'keine'}\n"
+                                f"Davon Misshits: {misshits}\n"
                                 f"Zur Prüfung: {summary['review_count']}")
 
     def __update_phone_status(self):

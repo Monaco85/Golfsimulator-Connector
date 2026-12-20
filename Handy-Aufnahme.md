@@ -27,4 +27,10 @@ Die Dateien liegen unter `appdata/phone-shots`. Falls die Verbindung scheitert, 
 
 Der Export legt pro Schläger eine Datei wie `schlaeger-I7.jsonl` an. Jede Zeile enthält einen Schlag mit R10-Referenz und relativen Pfaden zu allen vorhandenen Kamera-Clips. Der Ordner `clips/` enthält die Videos. `uebersicht.json` zählt die Datensätze pro Schläger. In `zur-pruefung.jsonl` stehen Testclips, Luftballaufnahmen und Datensätze mit fehlenden Angaben samt Grund.
 
+### Misshits erfassen
+
+Wähle für eine Misshit-Messreihe **Handykamera** als Aufnahmeauslöser. Markiere am Handy die Ansprechposition wie oben beschrieben. So kann beim Rückschwung eine Aufnahme beginnen, auch wenn der R10 beim Treffer keine Messwerte liefert. Wenn die Kamera nicht ausgelöst hat, kannst du unmittelbar nach dem Schlag **Testclip** in der App antippen und prüfen, ob der Schlag im kurzen Vorlauf sichtbar ist.
+
+Sobald der Clip angekommen ist, klicke im Connector **Misshit markieren**, wähle die Aufnahme aus und bestätige den tatsächlich benutzten Schläger. Über denselben Knopf kannst du den Schläger korrigieren oder die Markierung entfernen. Manuell bestätigte Misshits kommen auch ohne R10-Referenz in die Schlägerdatei und tragen das Feld `outcome: "misshit"`. Fehlende Messwerte stehen dort als `reference: null`.
+
 Die Metadaten enthalten die Zeit des Auslösers im Clip. Der genaue Treffmoment bleibt als `impact_time_seconds: null` offen. Für die spätere Auswertung gemeinsam aufgenommene Kameraansichten einer Schlag-ID (`group_id`) im selben Trainings- oder Testsplit lassen. Für ein Modell, das auch Probeschwünge oder leere Szenen abweisen soll, brauchst du zusätzlich geprüfte Aufnahmen ohne Schlag.

@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from src.ball_data import BallData
 from src.phone_capture import PhoneCapture
-from src.training_export import export_training_data
+from src.training_export import export_training_data, save_shot_outcome
 
 
 class PhoneCaptureTest(unittest.TestCase):
@@ -88,6 +88,17 @@ class PhoneCaptureTest(unittest.TestCase):
                     self.assertEqual((exported / row["videos"][0]["video"]).read_bytes(), clip)
                 review = json.loads((exported / "zur-pruefung.jsonl").read_text())
                 self.assertIn("missing_r10_reference", review["review_reasons"])
+                save_shot_outcome(root / foam_id, "misshit", "7i")
+                marked, summary = export_training_data(root, root)
+                self.assertEqual(summary["misshits_by_club"], {"I7": 1})
+                self.assertEqual(summary["review_count"], 0)
+                rows = [json.loads(line) for line in (marked / "schlaeger-I7.jsonl").read_text().splitlines()]
+                misshit, = [row for row in rows if row["outcome"] == "misshit"]
+                self.assertEqual((misshit["label"], misshit["reference"], misshit["shot_id"]), ("shot", None, foam_id))
+                self.assertEqual((marked / misshit["videos"][0]["video"]).read_bytes(), clip)
+                save_shot_outcome(root / foam_id, "unmarked")
+                _, summary = export_training_data(root, root)
+                self.assertEqual(summary["review_count"], 1)
 
 
 if __name__ == "__main__":
