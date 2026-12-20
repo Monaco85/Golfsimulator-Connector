@@ -3,9 +3,10 @@ import os
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
+from threading import Thread
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QShowEvent, QFont, QColor, QPalette
-from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QHBoxLayout
+from PySide6.QtWidgets import QFileDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QTableWidgetItem, QTextEdit, QHBoxLayout
 from src.SettingsForm import SettingsForm
 from src.MainWindow_ui import Ui_MainWindow
 from src.appdata import AppDataPaths
@@ -22,6 +23,7 @@ from src.PuttingForm import PuttingForm
 from src.gspro_connection import GSProConnection
 from src.device_launch_monitor_screenshot import DeviceLaunchMonitorScreenshot
 from src.putting import Putting
+from src.training_export import club_code, export_training_data
 
 
 @dataclass
@@ -32,6 +34,7 @@ class LogTableCols:
 
 
 class MainWindow(QMainWindow, Ui_MainWindow):
+    training_export_finished = Signal(object, object)
     r10_simulator_shot = Signal(object)
     version = '1.0 (auf Basis von V1.04.51)'
     app_name = 'Golfsimulator Connector'
@@ -53,6 +56,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_capture = None
         self.phone_status = QLabel()
         self.statusBar().addPermanentWidget(self.phone_status)
+        self.training_export_button = QPushButton("Trainingsdaten exportieren")
+        self.statusBar().addPermanentWidget(self.training_export_button)
+        self.training_export_button.clicked.connect(self.__export_training_data)
+        self.training_export_finished.connect(self.__training_export_finished)
         self.phone_timer = QTimer(self)
         self.phone_timer.timeout.connect(self.__update_phone_status)
         self.phone_timer.start(1000)
@@ -180,7 +187,40 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     self.phone_capture.camera_shots.clear()
             self.phone_capture.ball_type = self.settings.phone_ball_type
             self.phone_capture.trigger_source = self.settings.phone_trigger_source
+            self.phone_capture.training_club = club_code(self.settings.phone_training_club)
         self.__update_phone_status()
+
+    def __export_training_data(self):
+        destination = QFileDialog.getExistingDirectory(self, "Zielordner für Trainingsdaten auswählen")
+        if not destination:
+            return
+        self.training_export_button.setEnabled(False)
+        self.training_export_button.setText("Export läuft …")
+        source = os.path.join(self.app_paths.app_data_path, "phone-shots")
+
+        def run_export():
+            try:
+                result = export_training_data(source, destination)
+            except Exception as error:
+                logging.exception("Export der Trainingsdaten fehlgeschlagen")
+                self.training_export_finished.emit(None, str(error))
+            else:
+                self.training_export_finished.emit(result, None)
+
+        Thread(target=run_export, name="training-export").start()
+
+    @Slot(object, object)
+    def __training_export_finished(self, result, error):
+        self.training_export_button.setEnabled(True)
+        self.training_export_button.setText("Trainingsdaten exportieren")
+        if error:
+            QMessageBox.warning(self, "Trainingsdaten", error)
+            return
+        folder, summary = result
+        counts = ", ".join(f"{club}: {count}" for club, count in summary["shots_by_club"].items())
+        QMessageBox.information(self, "Trainingsdaten",
+                                f"{folder}\n\nSchläge pro Schläger: {counts or 'keine'}\n"
+                                f"Zur Prüfung: {summary['review_count']}")
 
     def __update_phone_status(self):
         if not self.phone_capture:

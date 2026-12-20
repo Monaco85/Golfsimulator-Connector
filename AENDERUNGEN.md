@@ -15,3 +15,7 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - In der Android-App die Erkennung von Ansprechen und Beginn des Rückschwungs an einer markierten Schlägerkopfposition ergänzt. Der R10 liefert im Kameramodus Referenzwerte zu Originalball-Clips.
 - Windows-Build und Veröffentlichung über GitHub Actions eingerichtet. Android-Quellcode aus GSProTracer übernommen und Android-Build sowie den Kanal für signierte Updates in dieses Repository verschoben.
 - Manuelle Simulatorverbindung über die konfigurierte TCP-Adresse vom Fenstertitel entkoppelt. Den erneuten Verbindungsversuch nach einem Fehler korrigiert.
+
+## 20. Dezember 2026
+
+- Trainingsschläger für Aufnahmen auswählbar gemacht. Trainingsdaten je Schläger als JSONL mit MP4-Clips, R10-Referenzen, Videometadaten und separater Prüfliste exportiert.

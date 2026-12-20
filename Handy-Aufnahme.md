@@ -18,3 +18,13 @@ Stelle das Handy fest auf und richte es so aus, dass Ball und Schlägerkopf beim
 Mit **Originalball** kann der Garmin R10 parallel Referenzwerte liefern. Bei einem eindeutigen anstehenden Kamera-Clip innerhalb von zwölf Sekunden hängt der Connector die Werte an dessen Schlag-ID. Teste mit jeweils einem Handy und einem Schlag zur selben Zeit. Der R10 löst in diesem Modus keinen Clip und keinen Simulatorschlag aus.
 
 Die Dateien liegen unter `appdata/phone-shots`. Falls die Verbindung scheitert, prüfe die lokale PC-Adresse und die TCP-Ports 9300 und 8090. Erlaube den Netzwerkzugriff beim ersten Start für das private Netzwerk.
+
+## Trainingsdaten aufnehmen und exportieren
+
+1. Wähle **Garmin R10 BT** als Launch Monitor sowie **Originalball** und für die erste Messreihe **Garmin R10** als Aufnahmeauslöser. Verbinde den R10 und die Handy-App. Warte, bis das Handy im Connector als aufnahmebereit angezeigt wird.
+2. Wähle den Schläger im Simulator oder trage unter **Settings → Handy-Schlagerkennung → Trainingsschläger** das tatsächlich verwendete Kürzel ein, z. B. `I7` oder `DR`. Ein eingetragenes Kürzel hat Vorrang und muss beim Schlägerwechsel angepasst werden. Leer übernimmt der Connector den Simulator-Schläger. Putts über den R10 sind in dieser Aufnahmefunktion nicht vorgesehen.
+3. Schlage einen Ball nach dem anderen und warte nach dem letzten Schlag, bis die Clips angekommen sind. Klicke **Trainingsdaten exportieren** und wähle einen Zielordner.
+
+Der Export legt pro Schläger eine Datei wie `schlaeger-I7.jsonl` an. Jede Zeile enthält einen Schlag mit R10-Referenz und relativen Pfaden zu allen vorhandenen Kamera-Clips. Der Ordner `clips/` enthält die Videos. `uebersicht.json` zählt die Datensätze pro Schläger. In `zur-pruefung.jsonl` stehen Testclips, Luftballaufnahmen und Datensätze mit fehlenden Angaben samt Grund.
+
+Die Metadaten enthalten die Zeit des Auslösers im Clip. Der genaue Treffmoment bleibt als `impact_time_seconds: null` offen. Für die spätere Auswertung gemeinsam aufgenommene Kameraansichten einer Schlag-ID (`group_id`) im selben Trainings- oder Testsplit lassen. Für ein Modell, das auch Probeschwünge oder leere Szenen abweisen soll, brauchst du zusätzlich geprüfte Aufnahmen ohne Schlag.

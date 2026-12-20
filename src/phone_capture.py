@@ -110,6 +110,7 @@ class PhoneCapture:
         self.code = code
         self.ball_type = ball_type
         self.trigger_source = "legacy"
+        self.training_club = None
         self.camera_shots = {}
         self.lock = threading.Lock()
         self.upload_slots = threading.BoundedSemaphore(4)
@@ -145,7 +146,7 @@ class PhoneCapture:
                     folder.mkdir()
                     write_json(folder / "shot.json", {
                         "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
-                        "source": "camera_takeaway", "reference": None,
+                        "source": "camera_takeaway", "club": self.training_club, "reference": None,
                     })
                     now = time.monotonic()
                     self.camera_shots = {key: at for key, at in self.camera_shots.items() if now - at <= 12}
@@ -177,9 +178,14 @@ class PhoneCapture:
                     shot_id = self.camera_shots.popitem()[0]
                     path = self.root / shot_id / "shot.json"
                     shot = json.loads(path.read_text(encoding="utf-8"))
-                    shot.update(self.r10_reference(ball_data, raw_metrics))
+                    reference = self.r10_reference(ball_data, raw_metrics)
+                    reference["club"] = shot.get("club") or ball_data.club
+                    shot.update(reference)
+                    shot["reference_match"] = "single_camera_trigger_within_12s"
                     write_json(path, shot)
                     return shot_id
+                if len(self.camera_shots) > 1:
+                    self.camera_shots.clear()
             return None
         if self.trigger_source == "legacy" and self.ball_type != "original":
             return None
@@ -192,7 +198,8 @@ class PhoneCapture:
             folder.mkdir()
             write_json(folder / "shot.json", {
                 "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
-                "source": "garmin_r10", **self.r10_reference(ball_data, raw_metrics),
+                "source": "garmin_r10", "reference_match": "r10_triggered_clip",
+                **self.r10_reference(ball_data, raw_metrics),
             })
             message = {"type": "trigger", "shot_id": shot_id, "pre": 6.0, "post": 0.5,
                        "delay": 0.0, "upload_port": self.upload.server_port}
@@ -203,11 +210,11 @@ class PhoneCapture:
                     self.phones.pop(phone, None)
         return shot_id
 
-    @staticmethod
-    def r10_reference(ball_data, raw_metrics):
+    def r10_reference(self, ball_data, raw_metrics):
         return {
-            "club": ball_data.club, "speed_unit": "mph", "angle_unit": "degrees", "spin_unit": "rpm",
+            "club": self.training_club or ball_data.club, "speed_unit": "mph", "angle_unit": "degrees", "spin_unit": "rpm",
             "reference": json.loads(ball_data.to_json()), "r10_raw": raw_metrics,
+            "reference_received_at": utc_now(),
         }
 
     def receive_clip(self, stream, size, query):

@@ -73,6 +73,9 @@ class Settings(SettingsBase):
         if getattr(self, 'phone_trigger_source', None) not in ('r10', 'camera'):
             self.phone_trigger_source = 'camera' if self.phone_ball_type == 'foam' else 'r10'
             save = True
+        if not isinstance(getattr(self, 'phone_training_club', None), str):
+            self.phone_training_club = ''
+            save = True
         code = getattr(self, 'phone_capture_code', None)
         if not isinstance(code, str) or not re.fullmatch(r'[A-F0-9]{8}', code):
             self.phone_capture_code = secrets.token_hex(4).upper()

@@ -7,6 +7,7 @@ from src.SettingsForm_ui import Ui_SettingsForm
 from src.appdata import AppDataPaths
 from src.devices import Devices
 from src.phone_capture import BALL_TYPES
+from src.training_export import club_code
 from src.settings import Settings, LaunchMonitor
 
 
@@ -30,9 +31,12 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         self.phone_trigger = QComboBox()
         self.phone_trigger.addItem("Garmin R10", "r10")
         self.phone_trigger.addItem("Handykamera", "camera")
+        self.phone_training_club = QLineEdit()
+        self.phone_training_club.setPlaceholderText("z. B. I7 · leer = Simulator")
         phone_form.addRow(self.phone_enabled)
         phone_form.addRow("Balltyp", self.phone_ball_type)
         phone_form.addRow("Aufnahmeauslöser", self.phone_trigger)
+        phone_form.addRow("Trainingsschläger", self.phone_training_club)
         phone_form.addRow("Verbindungscode", self.phone_code)
         hint = QLabel("Bei Handykamera: R10-Werte werden als Referenz zum Originalball-Clip gespeichert.")
         hint.setWordWrap(True)
@@ -90,6 +94,7 @@ class SettingsForm(QWidget, Ui_SettingsForm):
             self.settings.phone_capture_enabled = self.phone_enabled.isChecked()
             self.settings.phone_ball_type = self.phone_ball_type.currentData()
             self.settings.phone_trigger_source = self.phone_trigger.currentData()
+            self.settings.phone_training_club = club_code(self.phone_training_club.text()) or ''
 
             self.settings.save()
             self.saved.emit()
@@ -98,6 +103,9 @@ class SettingsForm(QWidget, Ui_SettingsForm):
                                     "Für die übrigen Einstellungen den Connector neu starten.")
 
     def __valid(self):
+        if self.phone_training_club.text().strip() and not club_code(self.phone_training_club.text()):
+            QMessageBox.warning(self, "Trainingsschläger", "Bitte ein Kürzel wie I7, PW oder DR eingeben.")
+            return False
         error = True
         if len(self.ipaddress_edit.toPlainText()) <= 0:
             QMessageBox.information(self, "Error", "IP Address is required.")
@@ -140,6 +148,7 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         self.phone_ball_type.setCurrentIndex(self.phone_ball_type.findData(self.settings.phone_ball_type))
         self.phone_code.setText(self.settings.phone_capture_code)
         self.phone_trigger.setCurrentIndex(self.phone_trigger.findData(self.settings.phone_trigger_source))
+        self.phone_training_club.setText(self.settings.phone_training_club)
 
     def __file_dialog(self):
         filename, ok = QFileDialog.getOpenFileName(
