@@ -1,6 +1,7 @@
 import os
 import sys
 from PySide6 import QtWidgets
+from src import clubhouse_style
 from src.MainWindow import MainWindow
 from src.erststart import frage
 from src.get_mutex import GetMutex
@@ -17,6 +18,7 @@ def main():
         sys.exit()
 
     app = QtWidgets.QApplication(sys.argv)
+    clubhouse_style.apply(app)
 
     frage()
     window = MainWindow(app)

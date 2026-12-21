@@ -32,3 +32,13 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - **Debugger** im Connector (Knopf neben „Trainingsdaten exportieren“). Er zeigt das Live-Bild jeder Handykamera mit Helligkeit und erkanntem Ball sowie Bildrate, Verschlusszeit, ISO, Fokus, Puffer und Temperatur, mit Warnungen bei zu wenig Licht oder fehlenden 240 fps. Ein Klick ins Live-Bild stellt die Kamera dort scharf. Jeder neue Clip wird sofort ausgewertet: Kontaktbogen um den Treffmoment mit markiertem Ballstreifen, Messwerte neben den R10-Werten. Ältere Schläge lassen sich anklicken und neu auswerten. Die Ergebnisse liegen als `debug-<kamera>.jpg/.json` im Schlagordner.
 - Die Auswertung steckt jetzt in `src/shot_analysis.py` und wird von Debugger und `schlag_check.py` gemeinsam genutzt. Sie misst zusätzlich den Winkel des Ballstreifens im Bild und die Bildhelligkeit.
 - Kamera-App: Live-Bilder an den PC tragen den Verbindungscode; der Connector nimmt Live-Bilder nur mit passendem Code an.
+
+## 22. Dezember 2026
+
+- Neue Hauptseite **Schläge**: Schlagliste, Video in Zeitlupe mit eingezeichnetem Schlägerkopf, Ball und Ballflug sowie Vergleich der Modellwerte mit dem Garmin R10. Live-Bild und Kamerastatus sind eingebaut, das Debugger-Fenster entfällt.
+- Handyeinstellungen, Garmin-Verbindung und Simulatorverbindung stehen auf der Hauptseite. Messfelder, Putten und Verlauf liegen auf der Seite **Simulator**.
+- Schlägerkopf, Ball, Treffmoment und Ballflug lassen sich im Video von Hand setzen. Schläger, Balltyp, Notiz, Misshit und Trainingsteilnahme sind je Schlag änderbar und gelten auch im Export.
+- Das Modell lernt auf Knopfdruck nach: Schlägerkopf-Erkennung aus den geprüften Schlägen und Vorhersage der R10-Werte. Die Seite **Modell** prüft jeden Wert an Schlägen, die das Modell nicht kennt.
+- Aussehen an The Clubhouse angelehnt.
+- Der Erststart übernimmt auch die Handyschläge eines bisherigen Connectors.
+- Der Treffmoment wird aus der Ballspur auf Bruchteile eines Bilds bestimmt. Meldet sich der R10 ungewöhnlich spät, wird der ganze Clip abgesucht.

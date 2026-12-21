@@ -42,7 +42,8 @@ def save_shot_outcome(folder, outcome, club=None):
     club = club_code(club)
     if outcome == "misshit" and not club:
         raise ValueError("Für den Misshit fehlt das Schlägerkürzel.")
-    write_json(folder / "annotation.json", {"outcome": outcome, "club": club, "annotated_at": utc_now()})
+    write_json(folder / "annotation.json", {**read_record(folder / "annotation.json"), "outcome": outcome, "club": club,
+                                            "annotated_at": utc_now()})
 
 
 def export_training_data(source, destination):
@@ -56,7 +57,8 @@ def export_training_data(source, destination):
         shot = read_record(folder / "shot.json")
         annotation = read_record(folder / "annotation.json")
         misshit = annotation.get("outcome") == "misshit"
-        club = club_code(annotation.get("club") if misshit else None) or club_code(shot.get("club"))
+        club = club_code(annotation.get("club")) or club_code(shot.get("club"))
+        ball_type = annotation.get("ball_type") or shot.get("ball_type")
         reference = shot.get("reference")
         videos = []
         for role in sorted(CAMERAS):
@@ -73,8 +75,10 @@ def export_training_data(source, destination):
         reasons = []
         if not misshit and shot.get("source") not in {"garmin_r10", "camera_takeaway"}:
             reasons.append("test_or_unconfirmed_source")
-        if not misshit and shot.get("ball_type") != "original":
+        if not misshit and ball_type != "original":
             reasons.append("not_original_ball")
+        if annotation.get("training") is False:
+            reasons.append("excluded_by_user")
         if not club:
             reasons.append("missing_club")
         if not misshit and not reference_present(reference):
@@ -86,7 +90,7 @@ def export_training_data(source, destination):
         row = {
             "schema": 1, "shot_id": folder.name, "group_id": folder.name, "club": club,
             "recorded_at": shot.get("received_at"), "trigger_source": shot.get("source"),
-            "ball_type": shot.get("ball_type"), "label": "shot" if not reasons else None,
+            "ball_type": ball_type, "label": "shot" if not reasons else None,
             "outcome": "misshit" if misshit else "unmarked",
             "annotated_at": annotation.get("annotated_at") if misshit else None,
             "reference": reference if reference_present(reference) else None, "r10_raw": shot.get("r10_raw"),

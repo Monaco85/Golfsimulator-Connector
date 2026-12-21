@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from threading import Thread
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QShowEvent, QFont, QColor, QPalette
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog,
-                               QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QTableWidgetItem, QTextEdit)
+from PySide6.QtGui import QShowEvent, QFont, QColor
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QVBoxLayout)
 from src.SettingsForm import SettingsForm
 from src.MainWindow_ui import Ui_MainWindow
 from src.appdata import AppDataPaths
@@ -17,15 +17,17 @@ from src.device_launch_monitor_bluetooth_r10 import DeviceLaunchMonitorBluetooth
 from src.device_launch_monitor_relay_server import DeviceLaunchMonitorRelayServer
 from src.devices import Devices
 from src.log_message import LogMessage, LogMessageSystems, LogMessageTypes
-from src.phone_capture import BALL_TYPES, CAMERAS, PhoneCapture
-from src.DebugWindow import DebugWindow
+from src.phone_capture import BALL_TYPES, PhoneCapture
+from src import clubhouse_style
+from src.ModelPage import ModelPage
+from src.ShotsPage import ShotsPage
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
 from src.PuttingForm import PuttingForm
 from src.gspro_connection import GSProConnection
 from src.device_launch_monitor_screenshot import DeviceLaunchMonitorScreenshot
 from src.putting import Putting
-from src.training_export import club_code, export_training_data, read_record, recorded_shots, save_shot_outcome
+from src.training_export import club_code, export_training_data
 
 
 @dataclass
@@ -41,10 +43,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     phone_log = Signal(str)
     version = '1.0 (auf Basis von V1.04.51)'
     app_name = 'Golfsimulator Connector'
-    good_shot_color = '#62ff00'
-    good_putt_color = '#fbff00'
-    bad_shot_color = '#ff3800'
-    corrected_value_color = '#ffa500'
+    good_shot_color = clubhouse_style.GOOD
+    good_putt_color = '#7A6A24'
+    bad_shot_color = clubhouse_style.BAD
+    corrected_value_color = clubhouse_style.WARN
 
     def __init__(self, app):
         super().__init__()
@@ -57,8 +59,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_logging()
         self.settings = Settings(self.app_paths)
         self.phone_capture = None
-        self.debug_window = None
-        self.__setup_phone_group()
+        self.__setup_pages()
         self.training_export_finished.connect(self.__training_export_finished)
         self.phone_timer = QTimer(self)
         self.phone_timer.timeout.connect(self.__update_phone_status)
@@ -67,7 +68,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.gspro_connection = GSProConnection(self)
         self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.phone_log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Handy", text))
-        self.phone_log.connect(self.__debug_log)
+        self.shots_page.log.connect(self.phone_log)
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
         self.putting_settings_form = PuttingForm(main_window=self)
@@ -113,8 +114,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.gspro_connect_button.clicked.connect(self.__gspro_connect)
         self.main_tab.setCurrentIndex(0)
         #self.log_table.horizontalHeader().setStretchLastSection(True)
-        self.log_table.setHorizontalHeaderLabels(['Date', 'Type', 'System', 'Message'])
-        self.log_table.setColumnWidth(LogTableCols.date, 120)
+        self.log_table.setHorizontalHeaderLabels(['Zeit', 'Quelle', 'Meldung'])
+        self.log_table.setColumnWidth(LogTableCols.date, 160)
         self.log_table.setColumnWidth(LogTableCols.message, 1000)
         self.log_table.resizeRowsToContents()
         self.log_table.setTextElideMode(Qt.ElideNone)
@@ -170,11 +171,40 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_launch_monitor()
         self.__setup_phone_capture()
 
+    def __setup_pages(self):
+        """Hauptseite, Modell-Seite und Kopfleiste im Clubhouse-Stil aus den vorhandenen Bedienelementen zusammensetzen."""
+        self.r10_box = QGroupBox("Launch Monitor")
+        QVBoxLayout(self.r10_box).addWidget(self.server_control_widget)
+        self.groupBox.setTitle("The Clubhouse")
+        shots = os.path.join(self.app_paths.app_data_path, "phone-shots")
+        self.shots_page = ShotsPage(lambda: self.phone_capture, shots, self.settings,
+                                    (self.__setup_phone_group(), self.r10_box, self.groupBox))
+        self.model_page = ModelPage(self.shots_page, self.__export_training_data)
+        self.model_page.show_shot.connect(self.__show_shot)
+        self.main_tab.insertTab(0, self.shots_page, "Schläge")
+        self.main_tab.insertTab(1, self.model_page, "Modell")
+        self.main_tab.setTabText(self.main_tab.indexOf(self.connector_tab), "Simulator")
+        self.main_tab.setTabText(self.main_tab.indexOf(self.log_tab), "Protokoll")
+        for label in (self.gspro_status_label, self.club_selection, self.putting_system_label,
+                      self.putting_server_status_label, self.selected_device, self.selected_mirror_app,
+                      self.connector_status, self.ocr_training_file_label, self.mode_label, self.server_status_label,
+                      self.server_connection_label, self.launch_monitor_rssi_label, self.launch_monitor_battery_label,
+                      self.launch_monitor_event_label, self.token_expiry_label):
+            clubhouse_style.tame(label)
+        for table in (self.shot_history_table, self.log_table):
+            table.verticalHeader().hide()
+        clubhouse_style.header(self.toolBar, self.actionExit)
+        self.resize(1480, 940)
+
+    def __show_shot(self, shot_id):
+        self.main_tab.setCurrentWidget(self.shots_page)
+        self.shots_page.select_shot(os.path.join(str(self.shots_page.root), shot_id), self.model_page.camera.currentText())
+
     def __setup_phone_group(self):
-        """Handy-Schlagerkennung als eigener Block im Hauptfenster; Änderungen gelten und speichern sofort."""
-        group = QGroupBox("Handy-Schlagerkennung", self.connector_tab)
+        """Handyeinstellungen fuer die Hauptseite; Änderungen gelten und speichern sofort."""
+        group = QGroupBox("Handy")
         form = QFormLayout(group)
-        self.phone_enabled = QCheckBox("Handyverbindung im lokalen WLAN erlauben")
+        self.phone_enabled = QCheckBox("Handyverbindung im WLAN erlauben")
         self.phone_enabled.setChecked(self.settings.phone_capture_enabled)
         self.phone_ball_type = QComboBox()
         for value, label in BALL_TYPES.items():
@@ -189,29 +219,17 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_code = QLineEdit(self.settings.phone_capture_code, readOnly=True)
         self.phone_status = QLabel()
         self.phone_status.setWordWrap(True)
-        buttons = QHBoxLayout()
-        mark_misshit_button = QPushButton("Misshit markieren")
-        mark_misshit_button.clicked.connect(self.__mark_misshit)
-        self.training_export_button = QPushButton("Trainingsdaten exportieren")
-        self.training_export_button.clicked.connect(self.__export_training_data)
-        debug_button = QPushButton("Debugger")
-        debug_button.setToolTip("Live-Bild der Handys, Kamerastatus und Auswertung jedes Clips")
-        debug_button.clicked.connect(self.__open_debugger)
-        buttons.addWidget(mark_misshit_button)
-        buttons.addWidget(self.training_export_button)
-        buttons.addWidget(debug_button)
         form.addRow(self.phone_enabled)
         form.addRow("Balltyp", self.phone_ball_type)
         form.addRow("Aufnahmeauslöser", self.phone_trigger)
         form.addRow("Trainingsschläger", self.phone_training_club)
         form.addRow("Verbindungscode", self.phone_code)
         form.addRow(self.phone_status)
-        form.addRow(buttons)
-        self.horizontalLayout_8.addWidget(group)
         self.phone_enabled.toggled.connect(self.__phone_settings_changed)
         self.phone_ball_type.currentIndexChanged.connect(self.__phone_settings_changed)
         self.phone_trigger.currentIndexChanged.connect(self.__phone_settings_changed)
         self.phone_training_club.editingFinished.connect(self.__phone_settings_changed)
+        return group
 
     def __phone_settings_changed(self, *_):
         text = self.phone_training_club.text().strip()
@@ -251,78 +269,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.phone_capture.training_club = club_code(self.settings.phone_training_club)
         self.__update_phone_status()
 
-    def __open_debugger(self):
-        if self.debug_window is None:
-            self.debug_window = DebugWindow(lambda: self.phone_capture,
-                                            os.path.join(self.app_paths.app_data_path, "phone-shots"))
-        if not self.settings.phone_capture_enabled:
-            self.debug_window.add_log("Handyverbindung ist aus: Live-Bild erst nach dem Einschalten")
-        self.debug_window.reload_shots()
-        self.debug_window.show()
-        self.debug_window.raise_()
-        self.debug_window.activateWindow()
-
     def __clip_ready(self, folder, role):
-        # laeuft im Upload-Thread; DebugWindow reicht es per Signal in den GUI-Thread weiter
-        window = self.debug_window
-        if window is not None:
-            window.clip_ready(folder, role)
-
-    def __debug_log(self, text):
-        if self.debug_window is not None:
-            self.debug_window.add_log(text)
-
-    def __mark_misshit(self):
-        source = os.path.join(self.app_paths.app_data_path, "phone-shots")
-        captures = []
-        for folder in recorded_shots(source):
-            if not any((folder / f"{role}.mp4").is_file() for role in CAMERAS):
-                continue
-            shot = read_record(folder / "shot.json")
-            mark = read_record(folder / "annotation.json")
-            captures.append((shot.get("received_at") or "", folder, shot, mark))
-        if not captures:
-            QMessageBox.information(self, "Misshits", "Es ist noch kein Handyclip angekommen.")
-            return
-        choices = {}
-        for at, folder, shot, mark in sorted(captures, reverse=True)[:50]:
-            club = mark.get("club") or shot.get("club") or "Schläger offen"
-            status = " · Misshit" if mark.get("outcome") == "misshit" else ""
-            choices[f"{at} · {club}{status} · {folder.name[-8:]}"] = (folder, club, mark)
-        selection, ok = QInputDialog.getItem(self, "Misshits", "Aufnahme wählen (neueste zuerst)",
-                                             list(choices), 0, False)
-        if not ok:
-            return
-        folder, previous_club, mark = choices[selection]
-        if mark.get("outcome") == "misshit":
-            action, ok = QInputDialog.getItem(self, "Misshit", "Markierung bearbeiten",
-                                              ["Schläger korrigieren", "Markierung entfernen"], 0, False)
-            if not ok:
-                return
-            if action == "Markierung entfernen":
-                try:
-                    save_shot_outcome(folder, "unmarked")
-                except (OSError, ValueError) as error:
-                    QMessageBox.warning(self, "Misshit", str(error))
-                return
-        default = club_code(previous_club) or club_code(self.settings.phone_training_club)
-        if not default:
-            default = club_code(self.gspro_connection.current_club) or ""
-        club, ok = QInputDialog.getText(self, "Misshit markieren", "Tatsächlich benutzter Schläger", text=default)
-        if ok:
-            try:
-                save_shot_outcome(folder, "misshit", club)
-            except (OSError, ValueError) as error:
-                QMessageBox.warning(self, "Misshit", str(error))
-                return
-            self.statusBar().showMessage(f"Misshit für {club_code(club)} gespeichert", 5000)
+        # laeuft im Upload-Thread; die Seite reicht es per Signal in den GUI-Thread weiter
+        self.shots_page.clip_ready(folder, role)
 
     def __export_training_data(self):
         destination = QFileDialog.getExistingDirectory(self, "Zielordner für Trainingsdaten auswählen")
         if not destination:
             return
-        self.training_export_button.setEnabled(False)
-        self.training_export_button.setText("Export läuft …")
+        self.model_page.export_button.setEnabled(False)
+        self.model_page.export_button.setText("Export läuft …")
         source = os.path.join(self.app_paths.app_data_path, "phone-shots")
 
         def run_export():
@@ -338,8 +294,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @Slot(object, object)
     def __training_export_finished(self, result, error):
-        self.training_export_button.setEnabled(True)
-        self.training_export_button.setText("Trainingsdaten exportieren")
+        self.model_page.export_button.setEnabled(True)
+        self.model_page.export_button.setText("Trainingsdaten exportieren")
         if error:
             QMessageBox.warning(self, "Trainingsdaten", error)
             return
@@ -411,7 +367,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 else:
                     self.launch_monitor = DeviceLaunchMonitorBluetoothR10(self)
                 self.actionDevices.setEnabled(False)
-            self.launch_monitor_groupbox.setTitle(f"{self.settings.device_id} Launch Monitor")
+            self.launch_monitor_groupbox.setTitle("Letzter Schlag")
+            self.r10_box.setTitle(self.settings.device_id)
+            self.r10_box.setVisible(not self.server_control_widget.isHidden())
 
     def __restart_connector(self):
         self.launch_monitor.resume()
@@ -427,8 +385,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def closeEvent(self, event: QShowEvent) -> None:
         self.phone_timer.stop()
-        if self.debug_window is not None:
-            self.debug_window.close()
+        self.shots_page.shutdown()
         if self.phone_capture:
             self.phone_capture.close()
             self.phone_capture = None
@@ -557,7 +514,5 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             if metric != BallMetrics.CLUB and metric != BallMetrics.CLUB_FACE_TO_PATH:
                 self.edit_fields[metric].setPlainText(item.text())
                 self.edit_fields[metric].setAlignment(Qt.AlignHCenter|Qt.AlignVCenter)
-                palette = self.edit_fields[metric].palette()
-                palette.setColor(QPalette.Base, item.background().color())
-                self.edit_fields[metric].setPalette(palette)
+                self.edit_fields[metric].setStyleSheet(f"QTextEdit {{ background: {item.background().color().name()}; }}")
             i = i + 1

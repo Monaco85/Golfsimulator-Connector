@@ -4,6 +4,7 @@ import PySide6
 from PySide6 import QtGui
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget, QTableWidgetItem, QMessageBox, QMainWindow
+from src import clubhouse_style
 from src.RoisForm import RoisForm
 from src.SelectDeviceForm_ui import Ui_SelectDeviceForm
 from src.ctype_screenshot import ScreenMirrorWindow
@@ -53,9 +54,9 @@ class SelectDeviceForm(QWidget, Ui_SelectDeviceForm):
             item = self.devices_table.item(self.devices_table.currentRow(), SelectDeviceForm.name_col)
             if len(self.rois_form.device.rois) > 0:
                 self.select_button.setDisabled(False)
-                item.setBackground(QtGui.QColor("white"))
+                item.setBackground(QtGui.QColor(clubhouse_style.BAR))
             else:
-                item.setBackground(QtGui.QColor("#ff3800"))
+                item.setBackground(QtGui.QColor(clubhouse_style.BAD))
                 self.select_button.setDisabled(True)
 
     def __selection_changed(self, selected, deselected):
@@ -87,7 +88,7 @@ class SelectDeviceForm(QWidget, Ui_SelectDeviceForm):
         item.setFlags(item.flags() ^ Qt.ItemIsEditable)
         self.devices_table.setItem(row, SelectDeviceForm.name_col, item)
         if len(device.rois) <= 0:
-            item.setBackground(QtGui.QColor("#ff3800"))
+            item.setBackground(QtGui.QColor(clubhouse_style.BAD))
 
     def __log_message(self, types, message):
         self.main_window.log_message(types, LogMessageSystems.CONNECTOR, message)

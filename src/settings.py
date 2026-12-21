@@ -76,6 +76,12 @@ class Settings(SettingsBase):
         if not isinstance(getattr(self, 'phone_training_club', None), str):
             self.phone_training_club = ''
             save = True
+        if type(getattr(self, 'phone_live_view', None)) is not bool:
+            self.phone_live_view = True
+            save = True
+        if getattr(self, 'phone_video_turns', None) not in (0, 1, 2, 3):
+            self.phone_video_turns = 0
+            save = True
         code = getattr(self, 'phone_capture_code', None)
         if not isinstance(code, str) or not re.fullmatch(r'[A-F0-9]{8}', code):
             self.phone_capture_code = secrets.token_hex(4).upper()
