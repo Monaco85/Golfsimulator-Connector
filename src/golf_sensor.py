@@ -48,6 +48,12 @@ def read_shot(message):
     return shot
 
 
+def read_ready(message):
+    """Bereitschaft aus einem Lebenszeichen. None: kein Lebenszeichen."""
+    options = message.get("ShotDataOptions")
+    return options.get("LaunchMonitorIsReady") is True if isinstance(options, dict) and options.get("IsHeartBeat") else None
+
+
 def split_messages(text):
     """Vollständige JSON-Objekte und der unfertige Rest."""
     decoder, messages = json.JSONDecoder(), []
@@ -67,6 +73,7 @@ def split_messages(text):
 class GolfSensorServer(QObject):
     shot = Signal(dict)
     state = Signal(bool, str)
+    ready = Signal(bool)  # Schläger steht ruhig in der Ansprechposition
 
     def __init__(self, port=PORT, address="0.0.0.0"):
         super().__init__()
@@ -114,7 +121,9 @@ class GolfSensorServer(QObject):
                         buffer = ""
                     for message in messages:
                         self.send({"Code": 200, "Message": "Shot received successfully"})
-                        if shot := read_shot(message):
+                        if (ready := read_ready(message)) is not None:
+                            self.ready.emit(ready)
+                        elif shot := read_shot(message):
                             self.shot.emit(shot)
             except (OSError, ValueError):
                 if not self.stop_event.is_set():

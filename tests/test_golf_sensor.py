@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -159,9 +160,26 @@ class WindowTest(unittest.TestCase):
                 connect = lambda: socket.create_connection(("127.0.0.1", page.server.port), timeout=3)
                 first = connect()
                 self.assertEqual(json.loads(first.recv(1024)), player)
+                # Der Ton kommt einmal je Ansprechen und erst, wenn auch der R10 misst
+                beat = lambda on: first.sendall(json.dumps({"ShotDataOptions": {"IsHeartBeat": True, "LaunchMonitorIsReady": on}}).encode())
+                with patch("src.SensorPage.ready_sound") as sound:
+                    beat(True)
+                    self.pump(lambda: page.sensor_ready)
+                    self.assertEqual(sound.call_count, 0)
+                    page.r10_state("WAITING")
+                    page.r10_state("RECORDING")
+                    page.r10_state("WAITING")
+                    self.assertEqual((sound.call_count, page.ready.text()), (1, "Bereit – schlagen"))
+                    beat(False)
+                    self.pump(lambda: not page.sensor_ready)
+                    page.sound.setChecked(False)
+                    beat(True)
+                    self.pump(lambda: page.sensor_ready)
+                    self.assertEqual(sound.call_count, 1)
                 # Zweite Verbindung ohne Abmelden der ersten, wie nach einem Reset. Nachricht kommt in zwei Teilen
                 second = connect()
                 self.assertEqual(json.loads(second.recv(1024)), player)
+                self.pump(lambda: not page.sensor_ready)
                 data = json.dumps(MESSAGE).encode()
                 r10 = BallData(speed=100, club_speed=78, vla=20, hla=1, total_spin=6000, club="I7", good_shot=True)
 

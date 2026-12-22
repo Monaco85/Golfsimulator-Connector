@@ -1,19 +1,33 @@
 """Seite „Sensor“: Golfsensor verbinden, am Garmin R10 anlernen und danach allein mit ihm spielen."""
 from datetime import datetime
+from threading import Thread
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout,
+                               QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
 from src.golf_sensor import PORT, GolfSensorServer
 from src.sensor_model import MIN_SHOTS, TARGETS, SensorModel
 
+try:
+    import winsound
+except ImportError:
+    winsound = None
+
 GREEN, YELLOW = "#7FD49B", "#F0C062"
 SHOT_VALUES = ("club_speed", "speed", "vla", "hla")
+
+
+def ready_sound():
+    if winsound:
+        # Beep wartet, bis der Ton zu Ende ist
+        Thread(target=winsound.Beep, args=(1050, 180), daemon=True).start()
+    else:
+        QApplication.beep()
 
 
 def pc_addresses():
@@ -43,6 +57,7 @@ class SensorPage(QWidget):
         self.settings, self.port, self.server = settings, port, None
         self.model = SensorModel(path)
         self.club_data, self.address, self.filling = None, "", False
+        self.sensor_ready, self.r10_ready, self.announced = False, False, False
 
         self.enabled = QCheckBox("Golfsensor verbinden")
         self.enabled.setChecked(settings.sensor_enabled)
@@ -51,11 +66,15 @@ class SensorPage(QWidget):
         self.mode.addItem("Spielen: Sensor spielt", "spielen")
         self.mode.setCurrentIndex(self.mode.findData(settings.sensor_mode))
         self.status = QLabel(wordWrap=True)
+        self.sound = QCheckBox("Ton bei „Bereit“")
+        self.sound.setChecked(settings.sensor_sound)
+        self.ready = QLabel(alignment=Qt.AlignCenter)
         self.last = QLabel(wordWrap=True)
         self.last.setStyleSheet(f"color: {SOFT}")
         row = QHBoxLayout()
         row.addWidget(self.enabled)
         row.addWidget(self.mode)
+        row.addWidget(self.sound)
         row.addWidget(self.status, 1)
         restart = QPushButton("Neu anlernen")
         restart.setToolTip("Nach einem Umbau des Sensors: alle bisherigen Schläge abwählen. Gelöscht wird nichts.")
@@ -87,10 +106,12 @@ class SensorPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.addLayout(row)
+        layout.addWidget(self.ready)
         layout.addWidget(self.last)
         layout.addLayout(body, 1)
 
         self.enabled.toggled.connect(self.settings_changed)
+        self.sound.toggled.connect(self.settings_changed)
         self.mode.currentIndexChanged.connect(self.settings_changed)
         self.refresh()
         self.start()
@@ -111,6 +132,7 @@ class SensorPage(QWidget):
     def settings_changed(self, *_):
         self.settings.sensor_enabled = self.enabled.isChecked()
         self.settings.sensor_mode = self.mode.currentData()
+        self.settings.sensor_sound = self.sound.isChecked()
         self.settings.save()
         self.start()
 
@@ -125,6 +147,7 @@ class SensorPage(QWidget):
                 error = f"Port {self.port} ist belegt oder gesperrt ({problem})"
             else:
                 self.server.shot.connect(self.sensor_shot)
+                self.server.ready.connect(self.ready_changed)
                 self.server.state.connect(self.connection_changed)
                 self.server.club_selected(self.club_data)
         self.show_status(error)
@@ -133,12 +156,12 @@ class SensorPage(QWidget):
         if self.server:
             self.server.close()
             self.server = None
-        self.address = ""
+        self.address, self.sensor_ready = "", False
 
     def connection_changed(self, connected, address):
         if self.server is None:
             return
-        self.address = address if connected else ""
+        self.address, self.sensor_ready = address if connected else "", False
         self.log.emit(f"Verbunden mit {address}" if connected else "Verbindung getrennt")
         self.show_status()
 
@@ -152,11 +175,40 @@ class SensorPage(QWidget):
             color = YELLOW
         self.status.setText(text)
         self.status.setStyleSheet(f"color: {color}")
+        self.show_ready()
+
+    def ready_changed(self, ready):
+        self.sensor_ready = ready and self.server is not None
+        self.show_ready()
+
+    def r10_state(self, state):
+        self.r10_ready = state == "WAITING"
+        self.show_ready()
+
+    def show_ready(self):
+        """Zeigt groß an, ob geschlagen werden kann. Der Ton kommt einmal je Ansprechen."""
+        self.ready.setVisible(bool(self.address))
+        ready = False
+        if self.club == "PT":
+            text = "Putter: Die Kamera zählt"
+        elif not self.sensor_ready:
+            text, self.announced = "Ball ansprechen und ruhig halten", False
+        elif not self.plays() and not self.r10_ready:
+            text = "Kurz warten: Der R10 ist noch nicht messbereit"
+        else:
+            text, ready = "Bereit – schlagen", True
+        self.ready.setText(text)
+        self.ready.setStyleSheet(f"font-size: 30px; font-weight: 600; padding: 10px; color: {GREEN if ready else YELLOW}")
+        if ready and not self.announced:
+            self.announced = True
+            if self.settings.sensor_sound:
+                ready_sound()
 
     def club_selected(self, club_data):
         self.club_data = club_data
         if self.server:
             self.server.club_selected(club_data)
+        self.show_ready()
 
     @property
     def club(self):

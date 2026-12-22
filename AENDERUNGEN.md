@@ -43,3 +43,4 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Der Erststart übernimmt auch die Handyschläge eines bisherigen Connectors.
 - Der Treffmoment wird aus der Ballspur auf Bruchteile eines Bilds bestimmt. Meldet sich der R10 ungewöhnlich spät, wird der ganze Clip abgesucht.
 - Neue Seite **Sensor**: Der Golfsensor (ESP32 am Schläger) verbindet sich per WLAN auf Port 9234 und läuft gleichzeitig mit dem Garmin R10. Beim Anlernen spielt der R10, und aus gemeinsamen Schlägen wird gelernt, den Sensor an den R10 anzugleichen. Beim Spielen gehen die angeglichenen Sensorwerte an den Simulator. Gemeinsame Schläge liegen in `appdata/sensor-schlaege.json`.
+- Seite **Sensor** zeigt groß „Bereit“ und gibt einen Ton, sobald der Schläger 0,5 s ruhig am Ball steht. Beim Anlernen muss auch der R10 messbereit sein.
