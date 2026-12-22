@@ -20,6 +20,7 @@ from src.log_message import LogMessage, LogMessageSystems, LogMessageTypes
 from src.phone_capture import BALL_TYPES, PhoneCapture
 from src import clubhouse_style
 from src.ModelPage import ModelPage
+from src.SensorPage import SensorPage
 from src.ShotsPage import ShotsPage
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
@@ -69,6 +70,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.phone_log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Handy", text))
         self.shots_page.log.connect(self.phone_log)
+        self.sensor_page.log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Golfsensor", text))
+        self.sensor_page.simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
+        self.gspro_connection.club_selected.connect(self.sensor_page.club_selected)
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
         self.putting_settings_form = PuttingForm(main_window=self)
@@ -183,6 +187,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.model_page.show_shot.connect(self.__show_shot)
         self.main_tab.insertTab(0, self.shots_page, "Schläge")
         self.main_tab.insertTab(1, self.model_page, "Modell")
+        self.sensor_page = SensorPage(self.settings, os.path.join(self.app_paths.app_data_path, "sensor-schlaege.json"))
+        self.main_tab.insertTab(2, self.sensor_page, "Sensor")
         self.main_tab.setTabText(self.main_tab.indexOf(self.connector_tab), "Simulator")
         self.main_tab.setTabText(self.main_tab.indexOf(self.log_tab), "Protokoll")
         for label in (self.gspro_status_label, self.club_selection, self.putting_system_label,
@@ -331,6 +337,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             LogMessageTypes.LOGS, LogMessageSystems.BLUETOOTH,
             "R10: Ball {:.1f} mph, VLA {:.1f}°, HLA {:.1f}°, Spin {:.0f}, Schläger {:.1f} mph".format(
                 *(float(getattr(ball_data, key, 0) or 0) for key in ("speed", "vla", "hla", "total_spin", "club_speed"))))
+        self.sensor_page.r10_shot(ball_data)
         if self.phone_capture:
             try:
                 self.phone_capture.trigger_r10(ball_data, raw_metrics)
@@ -339,7 +346,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     @Slot(object)
     def forward_r10_shot(self, ball_data):
-        if self.phone_capture is None or self.phone_capture.trigger_source != "camera":
+        if self.sensor_page.plays():
+            self.log_message(LogMessageTypes.LOGS, LogMessageSystems.BLUETOOTH,
+                             "R10-Werte gehen nicht an den Simulator, der Golfsensor spielt")
+        elif self.phone_capture is None or self.phone_capture.trigger_source != "camera":
             self.r10_simulator_shot.emit(ball_data)
         else:
             self.log_message(LogMessageTypes.LOGS, LogMessageSystems.BLUETOOTH,
@@ -386,6 +396,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def closeEvent(self, event: QShowEvent) -> None:
         self.phone_timer.stop()
         self.shots_page.shutdown()
+        self.sensor_page.close_server()
         if self.phone_capture:
             self.phone_capture.close()
             self.phone_capture = None

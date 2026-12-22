@@ -33,6 +33,9 @@ jobs:
       - name: Handyauswertung, Korrektur und Lernen testen
         run: python -m unittest discover -s tests -p test_shot_lab.py -v
 
+      - name: Golfsensor und Anlernen am R10 testen
+        run: python -m unittest discover -s tests -p test_golf_sensor.py -v
+
       - name: Simulatorverbindung und erneuten Versuch testen
         run: python -m unittest discover -s tests -p test_simulator_connection.py -v
 
