@@ -107,6 +107,7 @@ class LiveCamera(QWidget):
 class ShotsPage(QWidget):
     clip_arrived = Signal(str, str)
     measured = Signal(str, str, object)
+    clip_measured = Signal(str, str, object)  # nur neu angekommene Clips, einmal je Clip
     clip_loaded = Signal(int, object, int)
     training_text = Signal(str)
     training_done = Signal(object, object)
@@ -122,6 +123,7 @@ class ShotsPage(QWidget):
         self.worker = ThreadPoolExecutor(1, "auswertung")
         self.loader = ThreadPoolExecutor(1, "video")
         self.waiting, self.shots, self.signature = set(), {}, None
+        self.arrived = set()
         self.folder, self.cam, self.result, self.load_id = None, None, None, 0
         self.loaded_range, self.filling = None, False
         self.training, self.closing, self.last_preview = False, False, 0.0
@@ -397,6 +399,7 @@ class ShotsPage(QWidget):
         self.clip_arrived.emit(str(folder), role)
 
     def on_clip_arrived(self, folder, role):
+        self.arrived.add((folder, role))
         self.refresh_list()
         self.queue_measure(folder, role)
         if self.follow.isChecked():
@@ -535,6 +538,9 @@ class ShotsPage(QWidget):
 
     def on_measured(self, folder, cam, result):
         self.show_busy()
+        if (folder, cam) in self.arrived:
+            self.arrived.discard((folder, cam))
+            self.clip_measured.emit(folder, cam, result)
         if result and result.get("fehler"):
             self.log.emit(f"Clip {Path(folder).name[-8:]} ({cam}) nicht auswertbar: {result['fehler']}")
             if (folder, cam) == (self.folder, self.cam):

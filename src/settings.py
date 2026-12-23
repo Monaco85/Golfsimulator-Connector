@@ -82,6 +82,9 @@ class Settings(SettingsBase):
         if getattr(self, 'phone_video_turns', None) not in (0, 1, 2, 3):
             self.phone_video_turns = 0
             save = True
+        if type(getattr(self, 'phone_camera_play', None)) is not bool:
+            self.phone_camera_play = False
+            save = True
         if type(getattr(self, 'sensor_enabled', None)) is not bool:
             self.sensor_enabled = False
             save = True

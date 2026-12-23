@@ -53,6 +53,16 @@ Mit **Originalball** kann der Garmin R10 parallel Referenzwerte liefern. Bei ein
 
 Die Dateien liegen unter `appdata/phone-shots`. Falls die Verbindung scheitert, prüfe die lokale PC-Adresse und die TCP-Ports 9300 und 8090. Erlaube den Netzwerkzugriff beim ersten Start für das private Netzwerk.
 
+### Mit Kamerawerten spielen
+
+Im Modus **Handykamera** kann der Connector die Modellwerte als Schlag an The Clubhouse schicken, zum Beispiel für Luftbälle, die der R10 nicht misst. Setze dazu links im Block **Handy** den Haken bei **Kamerawerte an The Clubhouse senden**. Ab Werk ist er aus.
+
+- Ein Schlag geht nur raus, wenn Ballgeschwindigkeit, Abflugwinkel, Richtung und Spin auf der Seite **Modell** alle „brauchbar“ sind und je mindestens drei Lernschläge mit dem aktuellen Schläger enthalten. Unter dem Haken steht, was noch fehlt. Nach dem Update einmal **Neu lernen** klicken, damit das Modell die Schläger kennt.
+- Gelernt wird aus Originalbällen mit R10-Werten. Beim Luftball schätzt das Modell also, wie ein Originalball mit diesem Schwung geflogen wäre.
+- Die Spinachse lernt das Modell nicht. Der Ball fliegt deshalb ohne Kurve.
+- Der Ball startet im Spiel erst, wenn der Clip angekommen und ausgewertet ist. Die App nimmt nach dem Ausholen noch sieben Sekunden auf, dazu kommen Übertragung und Auswertung. Clips, die später als 30 Sekunden nach dem Ausholen fertig sind, lösen keinen Ball mehr aus.
+- Testclips und Putts zählen nicht, und spielt der Golfsensor, geht nur er an den Simulator. Jeder Schlag wird höchstens einmal gesendet, auch wenn du ihn später korrigierst. Im Ausgabefenster steht, was gesendet wurde oder warum nicht.
+
 ## Trainingsdaten aufnehmen und exportieren
 
 1. Wähle **Garmin R10 BT** als Launch Monitor sowie **Originalball** und für die erste Messreihe **Garmin R10** als Aufnahmeauslöser. Verbinde den R10 und die Handy-App. Warte, bis das Handy im Connector als aufnahmebereit angezeigt wird.

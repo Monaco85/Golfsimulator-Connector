@@ -10,6 +10,7 @@ Die Genauigkeit wird immer an Schlaegen bestimmt, die beim Lernen nicht dabei wa
 """
 import json
 import math
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -201,7 +202,7 @@ class ShotModel:
             for shot_id, shot, measurement in rows:
                 x, y = row_values(measurement, shot["schlaeger"], names), number(shot["r10"].get(key))
                 if x is not None and y is not None:
-                    usable.append((shot_id, x, y))
+                    usable.append((shot_id, x, y, shot["schlaeger"]))
             if len(usable) < MIN_TRAIN:
                 targets[key] = {"anzahl": len(usable)}
                 continue
@@ -213,7 +214,7 @@ class ShotModel:
             spread = float(((average - y) ** 2).sum())
             skill = 1 - float(((predicted - y) ** 2).sum()) / spread if spread > 1e-9 else 0.0
             targets[key] = {
-                "anzahl": n, "kennzahlen": list(names), "steigung": slope.tolist(), "versatz": offset, "alpha": alpha,
+                "anzahl": n, "schlaeger": dict(Counter(u[3] for u in usable if u[3])), "kennzahlen": list(names), "steigung": slope.tolist(), "versatz": offset, "alpha": alpha,
                 "fehler": round(float(error.mean()), 3), "fehler_durchschnitt": round(float(plain.mean()), 3),
                 "guete": round(skill, 3), "urteil": verdict(n, skill), "bereich": [float(y.min()), float(y.max())],
                 "pruefung": [[u[0], round(u[2], 2), round(float(p), 2)] for u, p in zip(usable, predicted)],

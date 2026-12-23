@@ -18,10 +18,12 @@ from src.device_launch_monitor_relay_server import DeviceLaunchMonitorRelayServe
 from src.devices import Devices
 from src.log_message import LogMessage, LogMessageSystems, LogMessageTypes
 from src.phone_capture import BALL_TYPES, PhoneCapture
-from src import clubhouse_style
+from src import camera_shot, clubhouse_style
 from src.ModelPage import ModelPage
-from src.SensorPage import SensorPage
+from src.SensorPage import SensorPage, to_ball_data
 from src.ShotsPage import ShotsPage
+from src.shot_analysis import read_json
+from src.shot_model import effective_shot
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
 from src.PuttingForm import PuttingForm
@@ -41,6 +43,7 @@ class LogTableCols:
 class MainWindow(QMainWindow, Ui_MainWindow):
     training_export_finished = Signal(object, object)
     r10_simulator_shot = Signal(object)
+    camera_simulator_shot = Signal(object)
     phone_log = Signal(str)
     version = '1.0 (auf Basis von V1.04.51)'
     app_name = 'Golfsimulator Connector'
@@ -60,6 +63,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_logging()
         self.settings = Settings(self.app_paths)
         self.phone_capture = None
+        self.camera_shots_sent = set()
         self.__setup_pages()
         self.training_export_finished.connect(self.__training_export_finished)
         self.phone_timer = QTimer(self)
@@ -68,6 +72,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__setup_phone_capture()
         self.gspro_connection = GSProConnection(self)
         self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
+        self.camera_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
+        self.shots_page.clip_measured.connect(self.forward_camera_shot)
         self.phone_log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Handy", text))
         self.shots_page.log.connect(self.phone_log)
         self.sensor_page.log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Golfsensor", text))
@@ -220,6 +226,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_trigger.addItem("Garmin R10", "r10")
         self.phone_trigger.addItem("Handykamera", "camera")
         self.phone_trigger.setCurrentIndex(max(0, self.phone_trigger.findData(self.settings.phone_trigger_source)))
+        self.phone_camera_play = QCheckBox("Kamerawerte an The Clubhouse senden")
+        self.phone_camera_play.setChecked(self.settings.phone_camera_play)
+        self.phone_camera_play.setToolTip(
+            "Nur mit Auslöser „Handykamera“. Gesendet wird, was das Modell als brauchbar einstuft.")
+        self.phone_play_status = QLabel()
+        self.phone_play_status.setWordWrap(True)
         self.phone_training_club = QLineEdit(self.settings.phone_training_club)
         self.phone_training_club.setPlaceholderText("z. B. I7 · leer = Simulator")
         self.phone_code = QLineEdit(self.settings.phone_capture_code, readOnly=True)
@@ -228,12 +240,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         form.addRow(self.phone_enabled)
         form.addRow("Balltyp", self.phone_ball_type)
         form.addRow("Aufnahmeauslöser", self.phone_trigger)
+        form.addRow(self.phone_camera_play)
+        form.addRow(self.phone_play_status)
         form.addRow("Trainingsschläger", self.phone_training_club)
         form.addRow("Verbindungscode", self.phone_code)
         form.addRow(self.phone_status)
         self.phone_enabled.toggled.connect(self.__phone_settings_changed)
         self.phone_ball_type.currentIndexChanged.connect(self.__phone_settings_changed)
         self.phone_trigger.currentIndexChanged.connect(self.__phone_settings_changed)
+        self.phone_camera_play.toggled.connect(self.__phone_settings_changed)
         self.phone_training_club.editingFinished.connect(self.__phone_settings_changed)
         return group
 
@@ -248,6 +263,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.settings.phone_capture_enabled = self.phone_enabled.isChecked()
         self.settings.phone_ball_type = self.phone_ball_type.currentData()
         self.settings.phone_trigger_source = self.phone_trigger.currentData()
+        self.settings.phone_camera_play = self.phone_camera_play.isChecked()
         self.settings.phone_training_club = club
         self.settings.save()
         self.__setup_phone_capture()
@@ -313,7 +329,58 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                                 f"Davon Misshits: {misshits}\n"
                                 f"Zur Prüfung: {summary['review_count']}")
 
+    def __camera_plays(self):
+        return (self.phone_capture is not None and self.settings.phone_camera_play
+                and self.phone_capture.trigger_source == "camera")
+
+    def __simulator_club(self):
+        connection = getattr(self, "gspro_connection", None)
+        return connection.current_club if connection else None
+
+    def __update_camera_play(self):
+        """Schalter nur im Kameramodus; darunter steht, was dem Modell für den aktuellen Schläger noch fehlt."""
+        self.phone_camera_play.setEnabled(self.settings.phone_trigger_source == "camera")
+        self.phone_play_status.setVisible(self.__camera_plays())
+        if not self.__camera_plays():
+            return
+        club = self.phone_capture.current_club() or club_code(self.__simulator_club())
+        lines = []
+        for cam in sorted(status.get("role") for status in self.phone_capture.phone_details()):
+            lacking = camera_shot.missing(self.shots_page.model.info(cam).get("ziele", {}), club)
+            lines.append(f"Kamera {cam}, {club or 'kein Schläger'}: " + (
+                "bereit zum Spielen" if not lacking else f"noch nicht brauchbar: {', '.join(lacking)}"))
+        self.phone_play_status.setText("\n".join(lines) or "Kein Handy verbunden")
+
+    @Slot(str, str, object)
+    def forward_camera_shot(self, folder, cam, result):
+        """Neuer, ausgewerteter Clip: im Kameramodus als Schlag an den Simulator, sonst nichts."""
+        name = os.path.basename(folder)
+        if not self.__camera_plays() or not name.startswith("camera-") or name in self.camera_shots_sent:
+            return
+        shot, simulator_club = effective_shot(folder), self.__simulator_club()
+        shot["schlaeger"] = shot["schlaeger"] or club_code(simulator_club)
+        goals = self.shots_page.model.info(cam).get("ziele", {})
+        guess = self.shots_page.model.predict(shot, result) if result and not result.get("fehler") else {}
+        values = None
+        if self.sensor_page.plays():
+            reason = "der Golfsensor spielt"
+        elif simulator_club == "PT":
+            reason = "Putter gewählt, die Putt-Kamera zählt"
+        else:
+            reason = camera_shot.too_late(read_json(os.path.join(folder, "shot.json"), {}),
+                                          read_json(os.path.join(folder, f"{cam}.json"), {}))
+            if reason is None:
+                values, reason = camera_shot.simulator_values(guess, goals, shot["schlaeger"])
+        if values is None:
+            self.phone_log.emit(f"Kameraschlag {name[-8:]} nicht an den Simulator gesendet: {reason}")
+            return
+        self.camera_shots_sent.add(name)
+        self.phone_log.emit("Kameraschlag {} an den Simulator: {}, Ball {:.0f} mph, Abflug {:.1f}°, Richtung {:.1f}°, "
+                            "Spin {:.0f}".format(name[-8:], shot["schlaeger"], *(values[key] for key in camera_shot.FLIGHT)))
+        self.camera_simulator_shot.emit(to_ball_data(values, shot["schlaeger"]))
+
     def __update_phone_status(self):
+        self.__update_camera_play()
         if not self.phone_capture:
             self.phone_status.setText("Handy: Ports 9300/8090 prüfen" if self.settings.phone_capture_enabled else "")
             return
