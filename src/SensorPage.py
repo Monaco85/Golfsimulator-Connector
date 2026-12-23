@@ -4,13 +4,12 @@ from threading import Thread
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
-from src.golf_sensor import PORT, GolfSensorServer
+from src.golf_sensor import CLUBS, GolfSensor
 from src.sensor_model import MIN_SHOTS, TARGETS, SensorModel
 
 try:
@@ -30,13 +29,6 @@ def ready_sound():
         QApplication.beep()
 
 
-def pc_addresses():
-    up, loop = QNetworkInterface.InterfaceFlag.IsUp, QNetworkInterface.InterfaceFlag.IsLoopBack
-    return [entry.ip().toString() for card in QNetworkInterface.allInterfaces()
-            if card.flags() & up and not card.flags() & loop for entry in card.addressEntries()
-            if entry.ip().protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol and not entry.ip().isLinkLocal()]
-
-
 def to_ball_data(values, club):
     data = BallData()
     data.from_gspro({
@@ -52,11 +44,11 @@ class SensorPage(QWidget):
     simulator_shot = Signal(object)
     log = Signal(str)
 
-    def __init__(self, settings, path, port=PORT):
+    def __init__(self, settings, path):
         super().__init__()
-        self.settings, self.port, self.server = settings, port, None
+        self.settings, self.sensor = settings, None
         self.model = SensorModel(path)
-        self.club_data, self.address, self.filling = None, "", False
+        self.club_data, self.connected, self.filling = None, False, False
         self.sensor_ready, self.r10_ready, self.announced = False, False, False
 
         self.enabled = QCheckBox("Golfsensor verbinden")
@@ -76,10 +68,38 @@ class SensorPage(QWidget):
         row.addWidget(self.mode)
         row.addWidget(self.sound)
         row.addWidget(self.status, 1)
+        self.search = QPushButton("Neu suchen")
+        self.search.clicked.connect(lambda: self.sensor and self.sensor.search())
+        row.addWidget(self.search)
         restart = QPushButton("Neu anlernen")
         restart.setToolTip("Nach einem Umbau des Sensors: alle bisherigen Schläge abwählen. Gelöscht wird nichts.")
         restart.clicked.connect(self.restart)
         row.addWidget(restart)
+
+        # Einstellungen liegen im Sensor. Was er meldet, wird angezeigt, Änderungen gehen als Befehl zu ihm
+        self.setup = QWidget()
+        setup = QHBoxLayout(self.setup)
+        setup.setContentsMargins(0, 0, 0, 0)
+        for text, tip, command in (
+                ("Kalibrieren 1: hängen", "Schläger am Griffende locker halten, der Kopf hängt frei nach unten.", "haltung1"),
+                ("Kalibrieren 2: aufstellen", "Wie beim Ansprechen: Sohle flach, Schlagfläche gerade zum Ziel.", "haltung2")):
+            button = QPushButton(text)
+            button.setToolTip(tip + " Nach dem Drücken bleiben 5 Sekunden.")
+            button.clicked.connect(lambda _=False, command=command: self.command(command))
+            setup.addWidget(button)
+        self.mounted = QComboBox()
+        self.mounted.addItem("Schläger wie im Simulator", "")
+        for club in CLUBS:
+            self.mounted.addItem(f"Sensor sitzt am {club}", club)
+        self.mounted.activated.connect(lambda _: self.command(f"fest {self.mounted.currentData()}".strip()))
+        self.left_handed = QCheckBox("Linkshänder")
+        self.left_handed.clicked.connect(lambda on: self.command("links" if on else "rechts"))
+        self.dry = QCheckBox("Schwünge ohne Ball zählen")
+        self.dry.clicked.connect(lambda on: self.command("trocken" if on else "ball"))
+        self.info = QLabel(wordWrap=True)
+        for widget in (self.mounted, self.left_handed, self.dry):
+            setup.addWidget(widget)
+        setup.addWidget(self.info, 1)
 
         left = QGroupBox("Wie weit liegt der Sensor neben dem R10?")
         left_layout = QVBoxLayout(left)
@@ -106,6 +126,7 @@ class SensorPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.addLayout(row)
+        layout.addWidget(self.setup)
         layout.addWidget(self.ready)
         layout.addWidget(self.last)
         layout.addLayout(body, 1)
@@ -137,48 +158,54 @@ class SensorPage(QWidget):
         self.start()
 
     def start(self):
-        error = ""
         if not self.settings.sensor_enabled:
-            self.close_server()
-        elif self.server is None:
-            try:
-                self.server = GolfSensorServer(self.port)
-            except OSError as problem:
-                error = f"Port {self.port} ist belegt oder gesperrt ({problem})"
-            else:
-                self.server.shot.connect(self.sensor_shot)
-                self.server.ready.connect(self.ready_changed)
-                self.server.state.connect(self.connection_changed)
-                self.server.club_selected(self.club_data)
-        self.show_status(error)
-
-    def close_server(self):
-        if self.server:
-            self.server.close()
-            self.server = None
-        self.address, self.sensor_ready = "", False
-
-    def connection_changed(self, connected, address):
-        if self.server is None:
-            return
-        self.address, self.sensor_ready = address if connected else "", False
-        self.log.emit(f"Verbunden mit {address}" if connected else "Verbindung getrennt")
-        self.show_status()
-
-    def show_status(self, error=""):
-        if error or self.server is None:
-            text, color = error or "Aus", YELLOW if error else SOFT
-        elif self.address:
-            text, color = f"Sensor verbunden ({self.address})", GREEN
+            self.close_sensor()
+            self.show_status("Aus")
+        elif self.sensor is None:
+            sensor = self.sensor = GolfSensor()
+            sensor.shot.connect(self.sensor_shot)
+            sensor.ready.connect(self.ready_changed)
+            sensor.info.connect(self.show_info)
+            sensor.state.connect(self.connection_changed)
+            sensor.club_selected(self.club_data)
+            sensor.search()
         else:
-            text = f"Wartet auf den Sensor. Dort eintragen: PC {' oder '.join(pc_addresses()) or '?'}, Port {self.server.port}"
-            color = YELLOW
+            self.show_ready()
+
+    def close_sensor(self):
+        if self.sensor:
+            self.sensor.close()
+            self.sensor.deleteLater()
+            self.sensor = None
+        self.connected = self.sensor_ready = False
+
+    def connection_changed(self, connected, text):
+        if self.sensor is None:
+            return
+        if connected != self.connected:
+            self.log.emit("Verbunden" if connected else "Verbindung getrennt")
+        self.connected, self.sensor_ready = connected, False
+        self.show_status("Sensor verbunden" if connected else text)
+
+    def show_status(self, text):
         self.status.setText(text)
-        self.status.setStyleSheet(f"color: {color}")
+        self.status.setStyleSheet(f"color: {GREEN if self.connected else YELLOW if self.sensor else SOFT}")
+        self.search.setVisible(self.sensor is not None and not self.connected)
+        self.setup.setVisible(self.connected)
         self.show_ready()
 
+    def command(self, text):
+        if self.sensor:
+            self.sensor.command(text)
+
+    def show_info(self, info):
+        self.info.setText(" · ".join(str(info[key]) for key in ("State", "Text") if info.get(key)))
+        self.mounted.setCurrentIndex(max(0, self.mounted.findData(info.get("Mounted"))))
+        self.left_handed.setChecked(info.get("Left") is True)
+        self.dry.setChecked(info.get("DrySwings") is True)
+
     def ready_changed(self, ready):
-        self.sensor_ready = ready and self.server is not None
+        self.sensor_ready = ready and self.sensor is not None
         self.show_ready()
 
     def r10_state(self, state):
@@ -187,7 +214,7 @@ class SensorPage(QWidget):
 
     def show_ready(self):
         """Zeigt groß an, ob geschlagen werden kann. Der Ton kommt einmal je Ansprechen."""
-        self.ready.setVisible(bool(self.address))
+        self.ready.setVisible(self.connected)
         ready = False
         if self.club == "PT":
             text = "Putter: Die Kamera zählt"
@@ -206,8 +233,8 @@ class SensorPage(QWidget):
 
     def club_selected(self, club_data):
         self.club_data = club_data
-        if self.server:
-            self.server.club_selected(club_data)
+        if self.sensor:
+            self.sensor.club_selected(club_data)
         self.show_ready()
 
     @property
@@ -216,7 +243,7 @@ class SensorPage(QWidget):
 
     def plays(self):
         """Der Sensor liefert die Schläge für den Simulator, der R10 dient nur noch als Vergleich."""
-        return self.server is not None and self.settings.sensor_mode == "spielen"
+        return self.sensor is not None and self.settings.sensor_mode == "spielen"
 
     # ------------------------------------------------------------------ Schläge
 
@@ -237,7 +264,7 @@ class SensorPage(QWidget):
         self.report(text)
 
     def r10_shot(self, ball_data):
-        if self.server is None or self.club == "PT":
+        if self.sensor is None or self.club == "PT":
             return
         shot, message = self.model.r10_shot(vars(ball_data), ball_data.club or self.club)
         self.report(message if shot is None or shot["hinweis"] else

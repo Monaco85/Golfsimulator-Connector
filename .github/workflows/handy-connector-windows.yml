@@ -2,7 +2,7 @@ name: Handy-Connector für Windows
 
 on:
   push:
-    branches: [handy-schlagaufnahme]
+    branches: [handy-schlagaufnahme, claude/golfsensor-anlernen]
   workflow_dispatch:
 
 permissions:

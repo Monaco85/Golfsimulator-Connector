@@ -1,21 +1,30 @@
-"""Empfang des Golfsensors (ESP32 am Schläger), unabhängig vom gewählten Launch Monitor.
+"""Bluetooth-Verbindung zum Golfsensor (ESP32 am Schläger), unabhängig vom gewählten Launch Monitor.
 
-Der Sensor verbindet sich per TCP und schickt Schläge als Open-Connect-JSON. Er bekommt dafür die
-Schlägerwahl des Simulators. Der R10 läuft gleichzeitig weiter.
+Der Sensor schickt Schläge als Open-Connect-JSON in Stücken und bekommt die Schlägerwahl des Simulators.
+Der R10 läuft gleichzeitig weiter.
 """
+import codecs
 import json
 import logging
 import math
-import select
-import socket
-from threading import Event, Lock, Thread
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtBluetooth import (QBluetoothDeviceDiscoveryAgent, QBluetoothUuid, QLowEnergyController,
+                                 QLowEnergyService)
+from PySide6.QtCore import QByteArray, QObject, QTimer, QUuid, Signal
 
 from src.phone_capture import club_code
 
-PORT = 9234
+NAME = "Golfsensor"
+# Wie in golfsensor/funk.h
+SERVICE, FROM_SENSOR, TO_SENSOR = (QBluetoothUuid(QUuid(f"{{7c1f000{n}-5a2e-4d0b-9c36-60f5a1e0c0de}}"))
+                                    for n in (1, 2, 3))
+CLUBS = ("DR", "W3", "W5", "H3", "H4", "I4", "I5", "I6", "I7", "I8", "I9", "PW", "GW", "SW", "LW")  # wie in golfsensor/schwungkern.h
 MAX_BUFFER = 16384
+SEARCH_MS = 120000    # danach nur auf Knopfdruck weitersuchen: Dauersuche kann unter Windows den R10 stören
+CONNECT_MS = 20000    # so lange darf der Verbindungsaufbau dauern
+RETRY_MS = 5000
+SETTLE_MS = 250        # Pause zwischen den Schritten, wie beim R10
+CHUNK = 20            # passt immer in ein Bluetooth-Paket
 
 
 def number(data, key):
@@ -70,89 +79,159 @@ def split_messages(text):
         text = text[end:]
 
 
-class GolfSensorServer(QObject):
+class GolfSensor(QObject):
     shot = Signal(dict)
-    state = Signal(bool, str)
-    ready = Signal(bool)  # Schläger steht ruhig in der Ansprechposition
+    state = Signal(bool, str)  # verbunden, Meldung
+    ready = Signal(bool)       # Schläger steht ruhig in der Ansprechposition
+    info = Signal(dict)        # Zustand und Einstellungen des Sensors
 
-    def __init__(self, port=PORT, address="0.0.0.0"):
+    def __init__(self):
         super().__init__()
-        self.stop_event, self.lock, self.client, self.player = Event(), Lock(), None, None
-        # Unter Windows darf kein zweites Programm denselben Port mitbenutzen
-        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            else:
-                self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            self.listener.bind((address, port))
-            self.listener.listen()
-        except OSError:
-            self.listener.close()
-            raise
-        self.port = self.listener.getsockname()[1]
-        self.thread = Thread(target=self.run, name="golfsensor", daemon=True)
-        self.thread.start()
+        self.player = self.device = self.controller = self.service = None
+        self.connected = self.closed = False
+        self.agent = QBluetoothDeviceDiscoveryAgent(self)
+        self.agent.deviceDiscovered.connect(self.found)
+        self.agent.errorOccurred.connect(self.search_failed)
+        self.agent.finished.connect(self.search_round_finished)
+        self.search_timer, self.connect_timer, self.retry_timer = (QTimer(self, singleShot=True) for _ in range(3))
+        self.search_timer.timeout.connect(self.not_found)
+        self.connect_timer.timeout.connect(lambda: self.lost("Zeit abgelaufen"))
+        self.retry_timer.timeout.connect(self.connect_device)
 
-    def run(self):
-        buffer = ""
-        while not self.stop_event.is_set():
-            try:
-                readable, _, _ = select.select([self.listener, *([self.client] if self.client else [])], [], [], 0.25)
-                if self.listener in readable:
-                    # Neue Verbindung löst die alte ab: Nach Reset oder leerem Akku meldet sich der Sensor nie ab
-                    client, address = self.listener.accept()
-                    client.settimeout(1)
-                    self.drop()
-                    self.client, buffer = client, ""
-                    self.state.emit(True, address[0])
-                    self.send(self.player)
-                elif self.client and self.client in readable:
-                    try:
-                        data = self.client.recv(4096)
-                    except OSError:
-                        data = b""
-                    if not data:
-                        self.drop()
-                        self.state.emit(False, "")
-                        continue
-                    messages, buffer = split_messages(buffer + data.decode("utf-8", "replace"))
-                    if len(buffer) > MAX_BUFFER:
-                        buffer = ""
-                    for message in messages:
-                        self.send({"Code": 200, "Message": "Shot received successfully"})
-                        if (ready := read_ready(message)) is not None:
-                            self.ready.emit(ready)
-                        elif shot := read_shot(message):
-                            self.shot.emit(shot)
-            except (OSError, ValueError):
-                if not self.stop_event.is_set():
-                    logging.exception("Golfsensor: Verbindung gestört")
-                    self.drop()
-                    self.state.emit(False, "")
-                    self.stop_event.wait(0.5)
+    # ------------------------------------------------------------------ Suchen
 
-    def send(self, message):
-        with self.lock:
-            if not message or not self.client:
-                return
-            try:
-                self.client.sendall(json.dumps(message).encode("utf-8"))
-            except OSError:
-                logging.debug("Golfsensor: Senden fehlgeschlagen")
+    def search(self):
+        if self.closed or self.controller or self.search_timer.isActive():
+            return
+        self.retry_timer.stop()
+        self.device = None
+        self.search_timer.start(SEARCH_MS)
+        self.state.emit(False, "Sucht den Sensor …")
+        self.agent.start(QBluetoothDeviceDiscoveryAgent.DiscoveryMethod.LowEnergyMethod)
+
+    def stop_search(self):
+        self.search_timer.stop()
+        if self.agent.isActive():
+            self.agent.stop()
+
+    def found(self, device):
+        if self.search_timer.isActive() and (device.name() == NAME or SERVICE in device.serviceUuids()):
+            self.stop_search()
+            self.device = device
+            self.connect_device()
+
+    def search_round_finished(self):
+        if self.search_timer.isActive():
+            self.agent.start(QBluetoothDeviceDiscoveryAgent.DiscoveryMethod.LowEnergyMethod)
+
+    def search_failed(self, error):
+        self.stop_search()
+        logging.debug(f"Golfsensor: Suche fehlgeschlagen {error}")
+        self.state.emit(False, f"Bluetooth-Suche nicht möglich: {self.agent.errorString()}")
+
+    def not_found(self):
+        self.stop_search()
+        self.state.emit(False, "Nicht gefunden. Sensor einschalten, bewegen und „Neu suchen“ drücken")
+
+    # ------------------------------------------------------------------ Verbinden
+
+    def connect_device(self):
+        if self.closed or self.controller or self.device is None:
+            return
+        self.state.emit(False, "Verbindet …")
+        controller = self.controller = QLowEnergyController.createCentral(self.device, self)
+        controller.connected.connect(lambda: QTimer.singleShot(SETTLE_MS, self.discover_services))
+        controller.discoveryFinished.connect(self.open_service)
+        controller.errorOccurred.connect(lambda error: self.lost(str(error)))
+        controller.disconnected.connect(lambda: self.lost("getrennt"))
+        self.connect_timer.start(CONNECT_MS)
+        controller.connectToDevice()
+
+    def discover_services(self):
+        if self.controller and self.controller.state() == QLowEnergyController.ControllerState.ConnectedState:
+            self.controller.discoverServices()
+
+    def open_service(self):
+        service = self.service = self.controller.createServiceObject(SERVICE, self.controller) if self.controller else None
+        if service is None:
+            self.lost("Dienst fehlt")
+            return
+        service.stateChanged.connect(self.subscribe)
+        service.descriptorWritten.connect(self.subscribed)
+        service.characteristicChanged.connect(lambda _, data: self.receive(bytes(data)))
+        QTimer.singleShot(SETTLE_MS, lambda: self.service is service and service.discoverDetails())
+
+    def subscribe(self, state):
+        if state != QLowEnergyService.ServiceState.RemoteServiceDiscovered or self.service is None:
+            return
+        descriptor = self.service.characteristic(FROM_SENSOR).descriptor(
+            QBluetoothUuid.DescriptorType.ClientCharacteristicConfiguration)
+        if descriptor.isValid():
+            self.service.writeDescriptor(descriptor, QByteArray.fromHex(b"0100"))
+        else:
+            self.lost("Kennung fehlt")
+
+    def subscribed(self, *_):
+        if self.connected or self.service is None:
+            return
+        self.connect_timer.stop()
+        self.connected, self.buffer = True, ""
+        # Umlaute können auf zwei Stücke verteilt ankommen
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.state.emit(True, NAME)
+        self.command("status")
+        self.club_selected(self.player)
+
+    def lost(self, reason):
+        """Verbindung weg oder nicht zustande gekommen: aufräumen und zum bekannten Sensor neu verbinden."""
+        if self.controller is None:
+            return
+        logging.debug(f"Golfsensor: {reason}")
+        self.drop()
+        if not self.closed:
+            self.state.emit(False, "Wartet auf den Sensor. Schläft er, den Schläger bewegen")
+            self.retry_timer.start(RETRY_MS)
 
     def drop(self):
-        with self.lock:
-            if self.client:
-                self.client.close()
-            self.client = None
+        controller, self.controller, self.service, self.connected = self.controller, None, None, False
+        self.connect_timer.stop()
+        if controller:
+            controller.disconnectFromDevice()
+            controller.deleteLater()
+
+    # ------------------------------------------------------------------ Nachrichten
+
+    def receive(self, data):
+        messages, self.buffer = split_messages(self.buffer + self.decoder.decode(data))
+        if len(self.buffer) > MAX_BUFFER:
+            self.buffer = ""
+        for message in messages:
+            if (ready := read_ready(message)) is not None:
+                if isinstance(message.get("Sensor"), dict):
+                    self.info.emit(message["Sensor"])
+                self.ready.emit(ready)
+            elif shot := read_shot(message):
+                self.shot.emit(shot)
+
+    def send(self, message):
+        if not self.connected:
+            return
+        characteristic = self.service.characteristic(TO_SENSOR)
+        data = json.dumps(message).encode("utf-8")
+        for start in range(0, len(data), CHUNK):
+            self.service.writeCharacteristic(characteristic, QByteArray(data[start:start + CHUNK]))
+
+    def command(self, text):
+        self.send({"Golf": text})
 
     def club_selected(self, club_data):
         self.player = club_data
-        self.send(club_data)
+        if club_data:
+            player = club_data["Player"]
+            self.send({"Code": 201, "Player": {"Handed": player.get("Handed", "RH"), "Club": player["Club"]}})
 
     def close(self):
-        self.stop_event.set()
-        self.thread.join(3)
+        self.closed = True
+        self.stop_search()
+        self.retry_timer.stop()
         self.drop()
-        self.listener.close()

@@ -396,7 +396,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def closeEvent(self, event: QShowEvent) -> None:
         self.phone_timer.stop()
         self.shots_page.shutdown()
-        self.sensor_page.close_server()
+        self.sensor_page.close_sensor()
         if self.phone_capture:
             self.phone_capture.close()
             self.phone_capture = None

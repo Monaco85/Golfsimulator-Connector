@@ -2,7 +2,6 @@
 import json
 import logging
 import os
-import socket
 import tempfile
 import time
 import unittest
@@ -12,9 +11,11 @@ from unittest.mock import patch
 import numpy as np
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtBluetooth import QLowEnergyController, QLowEnergyService
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
-from src.golf_sensor import GolfSensorServer, read_shot, split_messages
+from src.golf_sensor import SERVICE, read_shot, split_messages
 from src.sensor_model import MATCH_SECONDS, MIN_SHOTS, SensorModel
 
 # So schickt die Firmware einen Schlag (golfsensor/test/test_kern.cpp)
@@ -36,6 +37,104 @@ def swing(rng, saturated=False, no_ball=False):
     sensor.update(club_speed=0.92 * v, speed=0.92 * 1.4 * v, face_to_target=face + 3, hla=truth["hla"] + 2.4,
                   dyn_loft=float(loft), closure=float(rng.normal(900, 100)), club="I7", saturated=saturated, no_ball=no_ball)
     return sensor, {key: float(value) for key, value in truth.items()}
+
+
+class FakeAgent(QObject):
+    deviceDiscovered, errorOccurred, finished = Signal(object), Signal(object), Signal()
+    active = False
+
+    def isActive(self):
+        return self.active
+
+    def start(self, _):
+        self.active = True
+
+    def stop(self):
+        self.active = False
+
+
+class FakeAgentFactory(FakeAgent):
+    class DiscoveryMethod:
+        LowEnergyMethod = None
+
+
+class FakeDevice:
+    def __init__(self, name, uuids=()):
+        self.name, self.serviceUuids = (lambda: name), (lambda: list(uuids))
+
+
+class FakeCharacteristic:
+    def __init__(self, uuid):
+        self.uuid = uuid
+
+    def descriptor(self, _):
+        return self
+
+    def isValid(self):
+        return True
+
+
+class FakeService(QObject):
+    stateChanged, descriptorWritten = Signal(object), Signal(object, object)
+    characteristicChanged = Signal(object, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.received = b""
+
+    def characteristic(self, uuid):
+        return FakeCharacteristic(uuid)
+
+    def discoverDetails(self):
+        self.stateChanged.emit(QLowEnergyService.ServiceState.RemoteServiceDiscovered)
+
+    def writeDescriptor(self, descriptor, value):
+        assert bytes(value) == b"\x01\x00"
+        self.descriptorWritten.emit(descriptor, value)
+
+    def writeCharacteristic(self, _, data):
+        assert len(data) <= 20
+        self.received += bytes(data)
+
+    def messages(self):
+        messages, rest = split_messages(self.received.decode())
+        assert not rest
+        self.received = b""
+        return messages
+
+
+class FakeController(QObject):
+    """Spielt den Sensor am anderen Ende der Funkstrecke."""
+    connected, disconnected, discoveryFinished, errorOccurred = Signal(), Signal(), Signal(), Signal(object)
+    made, reachable = [], True
+    ControllerState = QLowEnergyController.ControllerState
+
+    def state(self):
+        return self.ControllerState.ConnectedState
+
+    @classmethod
+    def createCentral(cls, device, parent):
+        cls.made.append(cls(parent))
+        return cls.made[-1]
+
+    def connectToDevice(self):
+        self.connected.emit() if self.reachable else self.errorOccurred.emit("nicht erreichbar")
+
+    def discoverServices(self):
+        self.discoveryFinished.emit()
+
+    def createServiceObject(self, uuid, parent):
+        assert uuid == SERVICE
+        self.service = FakeService(parent)
+        return self.service
+
+    def disconnectFromDevice(self):
+        self.disconnected.emit()
+
+    def say(self, message, cut=180):
+        data = message if isinstance(message, bytes) else json.dumps(message, ensure_ascii=False).encode()
+        for start in range(0, len(data), cut):
+            self.service.characteristicChanged.emit(None, data[start:start + cut])
 
 
 class SensorModelTest(unittest.TestCase):
@@ -146,7 +245,14 @@ class WindowTest(unittest.TestCase):
             Path("appdata/settings.json").write_text(json.dumps({
                 "auto_start_all_apps": "No", "ip_address": "127.0.0.1", "port": 1, "api_version": "1", "gspro_path": "",
                 "device_id": "Garmin R10 BT", "units": "Yards", "default_device": "None", "phone_capture_enabled": False}))
-            window = first = second = None
+            window = None
+            FakeController.made.clear()
+            FakeController.reachable = True
+            fakes = (patch("src.golf_sensor.QBluetoothDeviceDiscoveryAgent", FakeAgentFactory),
+                     patch("src.golf_sensor.QLowEnergyController", FakeController), patch("src.golf_sensor.RETRY_MS", 20))
+            for fake in fakes:
+                fake.start()
+                self.addCleanup(fake.stop)
             try:
                 window = MainWindow(self.app)
                 page, sent = window.sensor_page, []
@@ -155,43 +261,66 @@ class WindowTest(unittest.TestCase):
                 window.r10_simulator_shot.connect(lambda ball: sent.append(("R10", ball)))
                 page.simulator_shot.connect(lambda ball: sent.append(("Sensor", ball)))
                 window.gspro_connection.club_selected.emit(player)
-                page.port = 0
                 page.enabled.setChecked(True)
-                connect = lambda: socket.create_connection(("127.0.0.1", page.server.port), timeout=3)
-                first = connect()
-                self.assertEqual(json.loads(first.recv(1024)), player)
+                agent = page.sensor.agent
+                self.assertTrue(agent.active)
+                agent.deviceDiscovered.emit(FakeDevice("Garmin R10"))
+                self.assertFalse(FakeController.made)
+                # Nichts gefunden: Suche endet, der Knopf startet sie neu. Unter Windows fehlt manchmal der Name
+                page.sensor.not_found()
+                self.assertFalse(agent.active)
+                page.search.click()
+                self.assertTrue(agent.active)
+                agent.deviceDiscovered.emit(FakeDevice("", [SERVICE]))
+                self.assertFalse(agent.active)
+                first = FakeController.made[0]
+                self.pump(lambda: page.connected)
+                self.assertEqual(first.service.messages(), [{"Golf": "status"}, player])
+
+                # Zustand mit Umlaut, in kleinste Stücke zerteilt
+                beat = lambda on, link: link.say({"ShotDataOptions": {"IsHeartBeat": True, "LaunchMonitorIsReady": on}, "Sensor": {
+                    "State": "Ball ansprechen", "Text": "Schlagfläche gerade", "Club": "I7", "Mounted": "I7", "Left": True, "DrySwings": False}}, 1)
+                beat(False, first)
+                self.assertEqual(page.info.text(), "Ball ansprechen · Schlagfläche gerade")
+                self.assertEqual((page.mounted.currentData(), page.left_handed.isChecked(), page.dry.isChecked()), ("I7", True, False))
+                page.left_handed.click()
+                page.dry.click()
+                page.command("haltung1")
+                page.mounted.activated.emit(0)
+                self.assertEqual([m["Golf"] for m in first.service.messages()], ["rechts", "trocken", "haltung1", "fest I7"])
+
                 # Der Ton kommt einmal je Ansprechen und erst, wenn auch der R10 misst
-                beat = lambda on: first.sendall(json.dumps({"ShotDataOptions": {"IsHeartBeat": True, "LaunchMonitorIsReady": on}}).encode())
                 with patch("src.SensorPage.ready_sound") as sound:
-                    beat(True)
-                    self.pump(lambda: page.sensor_ready)
+                    beat(True, first)
+                    self.assertTrue(page.sensor_ready)
                     self.assertEqual(sound.call_count, 0)
                     page.r10_state("WAITING")
                     page.r10_state("RECORDING")
                     page.r10_state("WAITING")
                     self.assertEqual((sound.call_count, page.ready.text()), (1, "Bereit – schlagen"))
-                    beat(False)
-                    self.pump(lambda: not page.sensor_ready)
+                    beat(False, first)
                     page.sound.setChecked(False)
-                    beat(True)
-                    self.pump(lambda: page.sensor_ready)
+                    beat(True, first)
                     self.assertEqual(sound.call_count, 1)
-                # Zweite Verbindung ohne Abmelden der ersten, wie nach einem Reset. Nachricht kommt in zwei Teilen
-                second = connect()
-                self.assertEqual(json.loads(second.recv(1024)), player)
-                self.pump(lambda: not page.sensor_ready)
-                data = json.dumps(MESSAGE).encode()
+
+                # Mitten in einer Nachricht weg, erst nicht erreichbar, dann wieder da
+                first.say(b'{"halb": "')
+                FakeController.reachable = False
+                first.disconnected.emit()
+                self.assertFalse(page.connected or page.sensor_ready)
+                self.pump(lambda: len(FakeController.made) >= 3)
+                FakeController.reachable = True
+                self.pump(lambda: page.connected)
+                second = FakeController.made[-1]
+                self.assertEqual(second.service.messages(), [{"Golf": "status"}, player])
                 r10 = BallData(speed=100, club_speed=78, vla=20, hla=1, total_spin=6000, club="I7", good_shot=True)
 
                 def strike():
-                    second.sendall(data[:300])
-                    time.sleep(0.05)
-                    second.sendall(data[300:])
-                    self.pump(lambda: page.model.waiting)
+                    second.say(MESSAGE)
+                    self.assertTrue(page.model.waiting)
                     window.capture_r10_shot(r10, {})
                     window.forward_r10_shot(r10)
                 strike()
-                self.assertIn(b'"Code": 200', second.recv(1024))
                 self.assertEqual([who for who, _ in sent], ["R10"])
                 self.assertEqual(page.model.shots[0]["r10"]["speed"], 100)
                 self.assertEqual(page.shots.rowCount(), 1)
@@ -211,6 +340,10 @@ class WindowTest(unittest.TestCase):
 
                 # Ausgeschaltet ist alles wie ohne Sensor
                 page.enabled.setChecked(False)
+                made = len(FakeController.made)
+                self.assertIsNone(page.sensor)
+                self.app.processEvents()
+                self.assertEqual(len(FakeController.made), made)
                 window.forward_r10_shot(r10)
                 self.assertEqual(sent[-1][0], "R10")
                 if picture := os.environ.get("SENSOR_BILD"):
@@ -218,23 +351,10 @@ class WindowTest(unittest.TestCase):
                     window.show()
                     window.grab().save(picture)
             finally:
-                for client in (first, second):
-                    if client:
-                        client.close()
                 if window:
                     window.close()
                 logging.shutdown()
                 os.chdir(previous)
-
-
-class ServerTest(unittest.TestCase):
-    def test_busy_port_is_reported(self):
-        server = GolfSensorServer(0, "127.0.0.1")
-        try:
-            with self.assertRaises(OSError):
-                GolfSensorServer(server.port, "127.0.0.1")
-        finally:
-            server.close()
 
 
 if __name__ == "__main__":
