@@ -19,6 +19,7 @@ def main():
 
     app = QtWidgets.QApplication(sys.argv)
     clubhouse_style.apply(app)
+    app.setWindowIcon(clubhouse_style.simulator_icon("clubhouse"))
 
     frage()
     window = MainWindow(app)

@@ -134,12 +134,16 @@ class Settings(SettingsBase):
         if not hasattr(self, 'web_api'):
             self.web_api = {
                 "url": "https://mlm.rapsodo.com/api/simulator/user/",
-                "secret": "b78d7771e5fa9a0fdb59e818bf5ff557d98e3775489fd6a9c9d961637ed3ee7054a6d387f681078ea8c5c8bbd257fb24f3f778b8b7bd820c410d43e3db284030c9b5802d9190dc2f68c5874f71294a6d",
                 "token": "",
                 "user_id": 0,
                 "token_expiry": 0,
                 "device_id": 0
             }
+            save = True
+        if self.web_api.pop('secret', None):  # Rapsodos Zugang gehört nicht in dieses Programm
+            save = True
+        if self.device_id == LaunchMonitor.MLM2PRO_BT:  # geht ohne diesen Zugang nicht, die Bildschirmerkennung schon
+            self.device_id = LaunchMonitor.MLM2PRO
             save = True
         if not hasattr(self, 'r10_bluetooth'):
             self.r10_bluetooth = {

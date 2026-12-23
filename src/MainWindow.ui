@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Golfsimulator Connector</string>
+   <string>The Clubconnector</string>
   </property>
   <property name="windowIcon">
    <iconset resource="resource.qrc">

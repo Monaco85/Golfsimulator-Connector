@@ -668,7 +668,7 @@ class Ui_MainWindow(object):
     # setupUi
 
     def retranslateUi(self, MainWindow):
-        MainWindow.setWindowTitle(QCoreApplication.translate("MainWindow", u"Golfsimulator Connector", None))
+        MainWindow.setWindowTitle(QCoreApplication.translate("MainWindow", u"The Clubconnector", None))
         self.actionExit.setText(QCoreApplication.translate("MainWindow", u"Exit", None))
         self.actionDevices.setText(QCoreApplication.translate("MainWindow", u"Devices", None))
         self.actionSettings.setText(QCoreApplication.translate("MainWindow", u"Settings", None))

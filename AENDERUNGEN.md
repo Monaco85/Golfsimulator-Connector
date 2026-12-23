@@ -1,4 +1,4 @@
-# Änderungen am Golfsimulator-Connector
+# Änderungen an The Clubconnector
 
 Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connector](https://github.com/springbok/MLM2PRO-GSPro-Connector) weiterentwickelt. Ausgangspunkt war Version 1.04.51, Commit `6d503e6`. Die Lizenz des Connectors ist GNU GPL Version 3. Der vollständige Lizenztext steht in [LICENSE](LICENSE).
 
@@ -52,3 +52,7 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Simulator auf der Hauptseite wählbar: **The Clubhouse** oder **GSPro**, jeweils mit passenden Standardeinstellungen und eigenen gemerkten Werten. Bei GSPro wartet der Connector wieder auf das Fenster „APIv1 Connect“.
 - Der Connector findet und startet jetzt `TheClubhouse.exe`. Bisher suchte er noch nach dem alten Namen `Golfsimulator.exe`. Der Simulator startet nur noch mit, wenn der automatische Start in den Einstellungen eingeschaltet ist.
 - Läuft beim Verbinden der andere Simulator, warnt das Protokoll.
+- Der Connector heißt jetzt **The Clubconnector** (vorher „Golfsimulator Connector“). Das Programm heißt `TheClubconnector.exe` und trägt das GB-Wappen.
+- Für das öffentliche Verteilen vorbereitet: eigene README, Hinweise zu Lizenz, Herkunft und Wappen in `HINWEISE.md`, Lizenztexte aller fremden Bestandteile in der Windows-ZIP. Für GSPro steht ein neutrales Golfsymbol statt des GSPro-Logos.
+- Rapsodos Zugangswert und die Auswahl „Rapsodo MLM2PRO BT“ entfernt. Sie funktionierte in dieser Fassung nicht. Der MLM2PRO über die Bildschirmerkennung bleibt.
+- Das GB-Wappen oben rechts öffnet die Webseite von The Clubhouse. Spenden- und Shop-Knopf entfernt. springbok, der Autor des Originals, steht im „About“-Fenster und in der README.

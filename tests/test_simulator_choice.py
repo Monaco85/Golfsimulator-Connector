@@ -87,6 +87,13 @@ class SettingsTest(unittest.TestCase):
                          "X:/weg/TheClubhouse.exe")
 
 
+    def test_rapsodo_access_is_removed(self):
+        self.assertNotIn("secret", self.settings().web_api)
+        settings = self.settings(device_id="Rapsodo MLM2PRO BT", web_api={"url": "", "secret": "abc", "token": ""})
+        self.assertEqual((settings.device_id, "secret" in settings.web_api), ("Rapsodo MLM2PRO", False))
+        self.assertNotIn("abc", Path(self.folder, "settings.json").read_text())
+
+
 class FindProgramTest(unittest.TestCase):
     def test_program_next_to_the_connector_is_found(self):
         previous = Path.cwd()
@@ -137,6 +144,14 @@ class SwitchTest(unittest.TestCase):
             try:
                 window = MainWindow(self.app)
                 connection, choice = window.gspro_connection, window.simulator_choice
+                self.assertEqual(window.windowTitle().split(" 1.")[0], "The Clubconnector")
+                buttons = [action.isSeparator() or action.text() for action in window.toolBar.actions()]
+                self.assertFalse({"Donate", "Shop"} & set(buttons))
+                with patch("src.MainWindow.QDesktopServices.openUrl") as browser:
+                    window.actionWebsite.trigger()
+                self.assertEqual(browser.call_args[0][0].toString(), "https://theclubhouse.monaco85.de")
+                self.assertFalse(any(a is True and b is True for a, b in zip(buttons, buttons[1:])), buttons)
+                self.assertNotIn("Rapsodo MLM2PRO BT", window.settings_form.launchmonitor_as_list())
                 self.assertFalse(start.called)  # automatischer Start ist ausgeschaltet
                 self.assertEqual([choice.itemText(i) for i in range(choice.count())], ["The Clubhouse", "GSPro"])
                 self.assertFalse(any(choice.itemIcon(i).isNull() for i in range(choice.count())))

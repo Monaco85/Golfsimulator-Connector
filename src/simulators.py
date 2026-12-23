@@ -8,7 +8,7 @@ SIMULATORS = {
     CLUBHOUSE: {
         "name": "The Clubhouse",
         "programme": ("TheClubhouse.exe",),
-        "ordner": ("../TheClubhouse", "TheClubhouse", "..", ".", "C:/golfplatzbuilder/Programm/TheClubhouse"),
+        "ordner": ("../TheClubhouse", "TheClubhouse", "..", "."),
         "werte": {"ip_address": "127.0.0.1", "port": 921, "grspo_window_name": "Golf Bitches The Clubhouse",
                   "gspro_api_window_name": ""},
     },

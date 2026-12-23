@@ -2,7 +2,7 @@
 
 Android-Quellcode liegt unter `android/`. Die signierte [Kamera-App](https://github.com/Monaco85/Golfsimulator-Connector/releases/tag/connector-cam-latest) einmal aus diesem Repository installieren. Der Update-Dialog benötigt einen Fine-grained GitHub-Token für **Golfsimulator-Connector** mit **Contents: Read-only**, solange das Repository privat ist.
 
-1. Entpacke die Windows-ZIP vollständig und starte `Golfsimulator-Connector.exe` aus dem entpackten Ordner. Beim ersten Start kannst du Einstellungen und Handyschläge deines bisherigen Connectors übernehmen.
+1. Entpacke die Windows-ZIP vollständig und starte `TheClubconnector.exe` aus dem entpackten Ordner. Beim ersten Start kannst du Einstellungen und Handyschläge deines bisherigen Connectors übernehmen.
 2. Links auf der Hauptseite **Schläge** steht der Block **Handy**; Änderungen gelten sofort. Erlaube die Handyverbindung, wähle den Balltyp und stelle **Aufnahmeauslöser** auf **Garmin R10** oder **Handykamera**. Den Verbindungscode findest du im selben Fenster.
 3. Öffne **Golf Connector Kamera** unter Android 10 oder neuer. Verbinde Handy und PC mit demselben lokalen Netzwerk. Gib die IPv4-Adresse des PCs und den Verbindungscode ein.
 4. Warte, bis der Connector das Handy als **aufnahmebereit** anzeigt. Tippe auf **Testclip**. Der Clip erscheint nach einigen Sekunden auf der Hauptseite.

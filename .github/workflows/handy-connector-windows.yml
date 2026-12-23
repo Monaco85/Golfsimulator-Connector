@@ -1,4 +1,4 @@
-name: Handy-Connector für Windows
+name: The Clubconnector für Windows
 
 on:
   push:
@@ -48,18 +48,20 @@ jobs:
       - name: Windows-Connector bauen
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed
-          --name Golfsimulator-Connector MLM2Pro-GSPro-Connector.py
+          --name TheClubconnector --icon src/ico/clubconnector.ico MLM2Pro-GSPro-Connector.py
 
       - name: Windows-ZIP packen
         id: package
         shell: pwsh
         run: |
-          $folder = 'dist/Golfsimulator-Connector'
-          if (-not (Test-Path -LiteralPath "$folder/Golfsimulator-Connector.exe" -PathType Leaf)) {
+          $folder = 'dist/TheClubconnector'
+          if (-not (Test-Path -LiteralPath "$folder/TheClubconnector.exe" -PathType Leaf)) {
             throw 'Die Connector-EXE fehlt.'
           }
-          Copy-Item -Path '*.traineddata', 'LICENSE', 'AENDERUNGEN.md', 'Handy-Aufnahme.md' -Destination $folder
-          $archive = "Golfsimulator-Connector-Windows-$env:GITHUB_RUN_NUMBER.zip"
+          Copy-Item -Path '*.traineddata', 'LICENSE', 'README.md', 'HINWEISE.md', 'AENDERUNGEN.md', 'Handy-Aufnahme.md' -Destination $folder
+          python tools/lizenzen.py "$folder/Lizenzen"
+          if ($LASTEXITCODE -ne 0) { throw 'Die Lizenztexte fehlen.' }
+          $archive = "TheClubconnector-Windows-$env:GITHUB_RUN_NUMBER.zip"
           Compress-Archive -Path $folder -DestinationPath $archive
           "archive=$archive" >> $env:GITHUB_OUTPUT
 
@@ -67,7 +69,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: Golfsimulator-Connector-Windows
+          name: TheClubconnector-Windows
           path: ${{ steps.package.outputs.archive }}
           retention-days: 14
 
@@ -79,11 +81,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
-          tag="handy-connector-v1-$GITHUB_RUN_NUMBER"
+          tag="clubconnector-build-$GITHUB_RUN_NUMBER"
           gh release create "$tag" "$ARCHIVE" \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Handy-Connector für Windows · Build $GITHUB_RUN_NUMBER" \
-            --notes "Windows-ZIP vollständig entpacken und Golfsimulator-Connector.exe starten.
+            --title "The Clubconnector für Windows · Build $GITHUB_RUN_NUMBER" \
+            --notes "Windows-ZIP vollständig entpacken und TheClubconnector.exe starten.
 
           [Passender GPLv3-Quellcode inklusive Buildskripten](https://github.com/$GH_REPO/archive/$GITHUB_SHA.zip)
 

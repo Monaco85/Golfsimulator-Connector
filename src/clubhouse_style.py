@@ -74,6 +74,7 @@ QProgressBar {{ background: {FIELD}; border: 1px solid {EDGE}; border-radius: 8p
 QProgressBar::chunk {{ background: {GOOD}; border-radius: 7px; }}
 """
 
+# Das GB-Wappen gehört Golf Bitches und steht nicht unter der GPL, siehe HINWEISE.md
 CREST = (
     "iVBORw0KGgoAAAANSUhEUgAAAE8AAABfCAYAAACp4podAAAWTElEQVR4Ae3BDbjldV0g8M/3f+YOAwhousvNl91cNZErlVhjSryogQyJ5Aua"
     "c8dsZY+aq2xa+QIXuFyaYbQsK096NLO5oKKVr1yYAdtUUAjfdtOt0xPkWqbtlRxTRM5wz/+7t+f39Pz4d4EZ1Gs9T34+MR4NfM+3JsajgVWh"
@@ -157,9 +158,9 @@ def crest(height=44):
 
 
 def simulator_icon(simulator):
-    """The Clubhouse bekommt das GB-Wappen, GSPro das Symbol seines Startprogramms."""
+    """The Clubhouse bekommt das GB-Wappen, GSPro ein neutrales Golfsymbol, denn sein Logo ist eine fremde Marke."""
     if simulator != "clubhouse":
-        return QIcon(":/ico/ico/GSPLauncher_32512.ico")
+        return tinted(QIcon(":/ico/ico/Iconsmind-Outline-Golf-2.ico"), GOLD)
     logo, square = crest(54), QPixmap(64, 64)
     square.fill(Qt.transparent)
     painter = QPainter(square)
@@ -241,7 +242,7 @@ def header(toolbar, first_action):
             action.setIcon(tinted(action.icon()))
     logo = QLabel()
     logo.setPixmap(crest(46))
-    title = QLabel(f"<span style='font-size:17pt; font-weight:700; color:{GOLD}'>The Clubhouse</span><br>"
+    title = QLabel(f"<span style='font-size:17pt; font-weight:700; color:{GOLD}'>The Clubconnector</span><br>"
                    f"<span style='color:{SOFT}'>Connector und Schlaglabor</span>")
     title.setContentsMargins(8, 0, 0, 0)
     space = QWidget()

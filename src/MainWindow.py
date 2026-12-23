@@ -1,11 +1,10 @@
 import logging
 import os
-import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
 from threading import Thread
-from PySide6.QtCore import QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QShowEvent, QFont, QColor
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QShowEvent
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QVBoxLayout)
 from src.SettingsForm import SettingsForm
@@ -47,7 +46,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     camera_simulator_shot = Signal(object)
     phone_log = Signal(str)
     version = '1.0 (auf Basis von V1.04.51)'
-    app_name = 'Golfsimulator Connector'
+    app_name = 'The Clubconnector'
+    homepage = 'https://github.com/Monaco85/Golfsimulator-Connector'
+    clubhouse_page = 'https://theclubhouse.monaco85.de'
     good_shot_color = clubhouse_style.GOOD
     good_putt_color = '#7A6A24'
     bad_shot_color = clubhouse_style.BAD
@@ -120,8 +121,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.actionExit.triggered.connect(self.__exit)
         self.actionAbout.triggered.connect(self.__about)
         self.actionSettings.triggered.connect(self.__settings)
-        self.actionDonate.triggered.connect(self.__donate)
-        self.actionShop.triggered.connect(self.__shop)
+        # Spenden- und Shop-Knopf des Originals samt ihrem Trennstrich
+        actions = self.toolBar.actions()
+        for action in (self.actionDonate, self.actionShop, actions[actions.index(self.actionShop) + 1]):
+            self.toolBar.removeAction(action)
         self.gspro_connect_button.clicked.connect(self.__gspro_connect)
         self.main_tab.setCurrentIndex(0)
         #self.log_table.horizontalHeader().setStretchLastSection(True)
@@ -216,6 +219,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         for table in (self.shot_history_table, self.log_table):
             table.verticalHeader().hide()
         clubhouse_style.header(self.toolBar, self.actionExit)
+        # Erst nach header(), das alle vorhandenen Symbole einfärbt
+        self.actionWebsite = QAction(clubhouse_style.simulator_icon("clubhouse"), "Webseite", self)
+        self.actionWebsite.setToolTip("Webseite von The Clubhouse öffnen")
+        self.actionWebsite.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(MainWindow.clubhouse_page)))
+        self.toolBar.insertAction(self.actionAbout, self.actionWebsite)
         self.resize(1480, 940)
 
     def __show_shot(self, shot_id):
@@ -487,14 +495,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def __settings(self):
         self.settings_form.show()
 
-    def __donate(self):
-        url = "https://ko-fi.com/springbok_dev"
-        webbrowser.open(url, new=2) # 2 = open in new tab
-
-    def __shop(self):
-        url = "https://cascadia3dpd.com"
-        webbrowser.open(url, new=2) # 2 = open in new tab
-
     def __simulator_chosen(self, simulator):
         if simulator == self.settings.simulator:
             return
@@ -509,7 +509,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.gspro_connection.connect_to_gspro()
 
     def __about(self):
-        QMessageBox.information(self, "About", f"{MainWindow.app_name}\nVersion: {MainWindow.version}\n\nUmgebaut aus dem MLM2PRO-GSPro-Connector von springbok,\nLizenz GPL-3.0 (siehe LICENSE und AENDERUNGEN.md).")
+        QMessageBox.information(self, "About", f"{MainWindow.app_name}\nVersion: {MainWindow.version}\n\n"
+                                "Freies Programm unter der GPL-3.0, ohne jede Gewährleistung. Umgebaut aus dem MLM2PRO-GSPro-Connector von "
+                                "springbok. Inoffiziell: nicht von springbok, GSPro oder Garmin.\n\n"
+                                "Name und GB-Wappen gehören Golf Bitches, siehe HINWEISE.md.\n\n"
+                                f"The Clubhouse: {MainWindow.clubhouse_page}\nQuellcode: {MainWindow.homepage}")
 
     def log_message(self, message_types, message_system, message):
         self.__add_log_row(
