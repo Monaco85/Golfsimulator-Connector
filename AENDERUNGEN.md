@@ -56,3 +56,5 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Für das öffentliche Verteilen vorbereitet: eigene README, Hinweise zu Lizenz, Herkunft und Wappen in `HINWEISE.md`, Lizenztexte aller fremden Bestandteile in der Windows-ZIP. Für GSPro steht ein neutrales Golfsymbol statt des GSPro-Logos.
 - Rapsodos Zugangswert und die Auswahl „Rapsodo MLM2PRO BT“ entfernt. Sie funktionierte in dieser Fassung nicht. Der MLM2PRO über die Bildschirmerkennung bleibt.
 - Das GB-Wappen oben rechts öffnet die Webseite von The Clubhouse. Spenden- und Shop-Knopf entfernt. springbok, der Autor des Originals, steht im „About“-Fenster und in der README.
+- **Updates im Programm:** Der Pfeil oben rechts sucht bei GitHub nach einem neueren Build, lädt ihn, prüft ihn und startet neu. Einstellungen, Schläge, Videos und die Putt-Kamera bleiben. Klappt der Tausch nicht, kommt die bisherige Fassung zurück.
+- Den Knopf „Beenden“ (Tür) entfernt. Das Programm schließt über das X am Fenster.

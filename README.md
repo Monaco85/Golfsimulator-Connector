@@ -22,6 +22,8 @@ The screen-reading support for other launch monitors comes from the original pro
 3. Turn on the R10 and disconnect it from the Garmin app on your phone.
 4. If Windows asks about network access, allow it for private networks. Only the phone camera needs this.
 
+To update, click the download arrow at the top right. The program checks GitHub for a newer build and installs it if you agree. Your settings, shots and videos are kept.
+
 GSPro also needs its “APIv1 Connect” window. The Clubhouse does not. The guide for the phone camera is in [Handy-Aufnahme.md](Handy-Aufnahme.md) (German).
 
 ## Deutsch
@@ -32,6 +34,8 @@ Kostenloser, optionaler Connector zwischen deinem Launch Monitor und dem Golfsim
 2. Wähle im Block **Simulator** zwischen **The Clubhouse** und **GSPro**. Lass nur einen von beiden laufen, denn beide nutzen Port 921.
 3. Schalte den R10 ein und trenne ihn von der Garmin-App auf dem Handy.
 4. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke. Das braucht nur die Handykamera.
+
+Zum Aktualisieren klickst du oben rechts auf den Pfeil nach unten. Das Programm sucht dann bei GitHub nach einem neueren Build und installiert ihn, wenn du zustimmst. Einstellungen, Schläge und Videos bleiben erhalten.
 
 Die Anleitung zur Handykamera steht in [Handy-Aufnahme.md](Handy-Aufnahme.md), alle Neuerungen in [AENDERUNGEN.md](AENDERUNGEN.md).
 

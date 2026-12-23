@@ -1178,26 +1178,12 @@
    <attribute name="toolBarBreak">
     <bool>false</bool>
    </attribute>
-   <addaction name="actionExit"/>
-   <addaction name="separator"/>
    <addaction name="actionDevices"/>
    <addaction name="actionSettings"/>
    <addaction name="actionPuttingSettings"/>
    <addaction name="separator"/>
-   <addaction name="actionDonate"/>
-   <addaction name="actionShop"/>
-   <addaction name="separator"/>
    <addaction name="actionAbout"/>
   </widget>
-  <action name="actionExit">
-   <property name="icon">
-    <iconset resource="resource.qrc">
-     <normaloff>:/ico/ico/exit.ico</normaloff>:/ico/ico/exit.ico</iconset>
-   </property>
-   <property name="text">
-    <string>Exit</string>
-   </property>
-  </action>
   <action name="actionDevices">
    <property name="icon">
     <iconset resource="resource.qrc">
@@ -1238,30 +1224,6 @@
    </property>
    <property name="toolTip">
     <string>Putting Settings</string>
-   </property>
-  </action>
-  <action name="actionDonate">
-   <property name="icon">
-    <iconset resource="resource.qrc">
-     <normaloff>:/ico/ico/nav-logo-stroke.ico</normaloff>:/ico/ico/nav-logo-stroke.ico</iconset>
-   </property>
-   <property name="text">
-    <string>Donate</string>
-   </property>
-   <property name="toolTip">
-    <string>Donate</string>
-   </property>
-  </action>
-  <action name="actionShop">
-   <property name="icon">
-    <iconset resource="resource.qrc">
-     <normaloff>:/ico/ico/store_2838968.png</normaloff>:/ico/ico/store_2838968.png</iconset>
-   </property>
-   <property name="text">
-    <string>Shop</string>
-   </property>
-   <property name="toolTip">
-    <string>Shop</string>
    </property>
   </action>
  </widget>

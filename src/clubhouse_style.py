@@ -235,6 +235,20 @@ def tinted(icon, color=CREAM):
     return QIcon(pixmap)
 
 
+def update_icon(color=CREAM):
+    """Pfeil nach unten in eine Ablage."""
+    pixmap = QPixmap(48, 48)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor(color), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.drawPolyline([QPointF(24, 6), QPointF(24, 30)])
+    painter.drawPolyline([QPointF(14, 21), QPointF(24, 31), QPointF(34, 21)])
+    painter.drawPolyline([QPointF(7, 31), QPointF(7, 41), QPointF(41, 41), QPointF(41, 31)])
+    painter.end()
+    return QIcon(pixmap)
+
+
 def header(toolbar, first_action):
     """Kopfleiste: Wappen und Titel links, Symbole rechts."""
     for action in toolbar.actions():

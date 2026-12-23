@@ -42,6 +42,9 @@ jobs:
       - name: Auswahl zwischen The Clubhouse und GSPro testen
         run: python -m unittest discover -s tests -p test_simulator_choice.py -v
 
+      - name: Updater testen
+        run: python -m unittest discover -s tests -p test_updater.py -v
+
       - name: Simulatorverbindung und erneuten Versuch testen
         run: python -m unittest discover -s tests -p test_simulator_connection.py -v
 
@@ -61,6 +64,8 @@ jobs:
           Copy-Item -Path '*.traineddata', 'LICENSE', 'README.md', 'HINWEISE.md', 'AENDERUNGEN.md', 'Handy-Aufnahme.md' -Destination $folder
           python tools/lizenzen.py "$folder/Lizenzen"
           if ($LASTEXITCODE -ne 0) { throw 'Die Lizenztexte fehlen.' }
+          # Daran erkennt der Updater, welche Fassung läuft
+          Set-Content -LiteralPath "$folder/build.txt" -Value $env:GITHUB_RUN_NUMBER
           $archive = "TheClubconnector-Windows-$env:GITHUB_RUN_NUMBER.zip"
           Compress-Archive -Path $folder -DestinationPath $archive
           "archive=$archive" >> $env:GITHUB_OUTPUT

@@ -146,7 +146,7 @@ class SwitchTest(unittest.TestCase):
                 connection, choice = window.gspro_connection, window.simulator_choice
                 self.assertEqual(window.windowTitle().split(" 1.")[0], "The Clubconnector")
                 buttons = [action.isSeparator() or action.text() for action in window.toolBar.actions()]
-                self.assertFalse({"Donate", "Shop"} & set(buttons))
+                self.assertFalse({"Exit", "Donate", "Shop"} & set(buttons))
                 with patch("src.MainWindow.QDesktopServices.openUrl") as browser:
                     window.actionWebsite.trigger()
                 self.assertEqual(browser.call_args[0][0].toString(), "https://theclubhouse.monaco85.de")

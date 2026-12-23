@@ -30,6 +30,7 @@ from src.PuttingForm import PuttingForm
 from src.gspro_connection import GSProConnection
 from src.device_launch_monitor_screenshot import DeviceLaunchMonitorScreenshot
 from src.putting import Putting
+from src.updater import Updater, current_build, program_folder
 from src.training_export import club_code, export_training_data
 
 
@@ -118,13 +119,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def __setup_ui(self):
         self.__setup_launch_monitor()
-        self.actionExit.triggered.connect(self.__exit)
         self.actionAbout.triggered.connect(self.__about)
         self.actionSettings.triggered.connect(self.__settings)
-        # Spenden- und Shop-Knopf des Originals samt ihrem Trennstrich
-        actions = self.toolBar.actions()
-        for action in (self.actionDonate, self.actionShop, actions[actions.index(self.actionShop) + 1]):
-            self.toolBar.removeAction(action)
         self.gspro_connect_button.clicked.connect(self.__gspro_connect)
         self.main_tab.setCurrentIndex(0)
         #self.log_table.horizontalHeader().setStretchLastSection(True)
@@ -218,12 +214,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             clubhouse_style.tame(label)
         for table in (self.shot_history_table, self.log_table):
             table.verticalHeader().hide()
-        clubhouse_style.header(self.toolBar, self.actionExit)
+        clubhouse_style.header(self.toolBar, self.actionDevices)
         # Erst nach header(), das alle vorhandenen Symbole einfärbt
         self.actionWebsite = QAction(clubhouse_style.simulator_icon("clubhouse"), "Webseite", self)
         self.actionWebsite.setToolTip("Webseite von The Clubhouse öffnen")
         self.actionWebsite.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(MainWindow.clubhouse_page)))
         self.toolBar.insertAction(self.actionAbout, self.actionWebsite)
+        self.actionUpdate = QAction(clubhouse_style.update_icon(), "Update", self)
+        self.actionUpdate.setToolTip("Nach Updates suchen")
+        self.toolBar.insertAction(self.actionAbout, self.actionUpdate)
+        self.updater = Updater(self, self.actionUpdate)
         self.resize(1480, 940)
 
     def __show_shot(self, shot_id):
@@ -475,11 +475,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def __pause_connector(self):
         self.launch_monitor.pause()
 
-    def __exit(self):
-        self.close()
-
     def closeEvent(self, event: QShowEvent) -> None:
         self.phone_timer.stop()
+        self.updater.shutdown()
         self.shots_page.shutdown()
         self.sensor_page.close_server()
         if self.phone_capture:
@@ -509,7 +507,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.gspro_connection.connect_to_gspro()
 
     def __about(self):
-        QMessageBox.information(self, "About", f"{MainWindow.app_name}\nVersion: {MainWindow.version}\n\n"
+        build = current_build(program_folder() or "")
+        QMessageBox.information(self, "About", f"{MainWindow.app_name}\nVersion: {MainWindow.version}"
+                                f"{f', Build {build}' if build else ''}\n\n"
                                 "Freies Programm unter der GPL-3.0, ohne jede Gewährleistung. Umgebaut aus dem MLM2PRO-GSPro-Connector von "
                                 "springbok. Inoffiziell: nicht von springbok, GSPro oder Garmin.\n\n"
                                 "Name und GB-Wappen gehören Golf Bitches, siehe HINWEISE.md.\n\n"
