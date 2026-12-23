@@ -4,7 +4,7 @@ import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
 from threading import Thread
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QShowEvent, QFont, QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QMainWindow, QMessageBox, QTableWidgetItem, QTextEdit, QVBoxLayout)
@@ -26,6 +26,7 @@ from src.shot_analysis import read_json
 from src.shot_model import effective_shot
 from src.putting_settings import PuttingSettings
 from src.settings import Settings, LaunchMonitor
+from src.simulators import SIMULATORS
 from src.PuttingForm import PuttingForm
 from src.gspro_connection import GSProConnection
 from src.device_launch_monitor_screenshot import DeviceLaunchMonitorScreenshot
@@ -154,8 +155,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.__find_edit_fields()
 
     def __auto_start(self):
-        # Der Connector startet The Clubhouse und verbindet sich gleich beim Programmstart, ohne auf einen Platz zu warten
-        self.gspro_connection.gspro_start(self.settings)
+        # Der Connector startet den gewählten Simulator und verbindet sich gleich beim Programmstart, ohne auf einen Platz zu warten
+        if self.settings.auto_start_all_apps == 'Yes':
+            self.gspro_connection.gspro_start(self.settings)
         self.gspro_connection.wait_for_simulator()
         if self.settings.auto_start_all_apps == 'Yes':
             if self.settings.device_id != LaunchMonitor.RELAY_SERVER and \
@@ -185,7 +187,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """Hauptseite, Modell-Seite und Kopfleiste im Clubhouse-Stil aus den vorhandenen Bedienelementen zusammensetzen."""
         self.r10_box = QGroupBox("Launch Monitor")
         QVBoxLayout(self.r10_box).addWidget(self.server_control_widget)
-        self.groupBox.setTitle("The Clubhouse")
+        self.groupBox.setTitle("Simulator")
+        self.simulator_choice = QComboBox()
+        self.simulator_choice.setIconSize(QSize(24, 24))
+        self.simulator_choice.setToolTip("Lädt die passenden Einstellungen. Es darf nur einer der beiden Simulatoren laufen.")
+        for simulator, entry in SIMULATORS.items():
+            self.simulator_choice.addItem(clubhouse_style.simulator_icon(simulator), entry["name"], simulator)
+        self.simulator_choice.setCurrentIndex(self.simulator_choice.findData(self.settings.simulator))
+        self.simulator_choice.activated.connect(lambda _: self.__simulator_chosen(self.simulator_choice.currentData()))
+        self.verticalLayout.insertWidget(0, self.simulator_choice)
         shots = os.path.join(self.app_paths.app_data_path, "phone-shots")
         self.shots_page = ShotsPage(lambda: self.phone_capture, shots, self.settings,
                                     (self.__setup_phone_group(), self.r10_box, self.groupBox))
@@ -226,7 +236,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_trigger.addItem("Garmin R10", "r10")
         self.phone_trigger.addItem("Handykamera", "camera")
         self.phone_trigger.setCurrentIndex(max(0, self.phone_trigger.findData(self.settings.phone_trigger_source)))
-        self.phone_camera_play = QCheckBox("Kamerawerte an The Clubhouse senden")
+        self.phone_camera_play = QCheckBox("Kamerawerte an den Simulator senden")
         self.phone_camera_play.setChecked(self.settings.phone_camera_play)
         self.phone_camera_play.setToolTip(
             "Nur mit Auslöser „Handykamera“. Gesendet wird, was das Modell als brauchbar einstuft.")
@@ -484,6 +494,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def __shop(self):
         url = "https://cascadia3dpd.com"
         webbrowser.open(url, new=2) # 2 = open in new tab
+
+    def __simulator_chosen(self, simulator):
+        if simulator == self.settings.simulator:
+            return
+        self.settings.select_simulator(simulator)
+        self.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR, f"Simulator gewählt: {self.settings.simulator_name}")
+        self.gspro_connection.simulator_changed()
 
     def __gspro_connect(self):
         if self.gspro_connection.connected:

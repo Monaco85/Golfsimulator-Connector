@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from src.phone_capture import BALL_TYPES
 from src.settings_base import SettingsBase
+from src.simulators import CLUBHOUSE, GSPRO, OLD_NAME, PROFILE_KEYS, SIMULATORS, defaults, find_program
 
 
 @dataclass
@@ -28,8 +29,6 @@ class LaunchMonitor:
 
 class Settings(SettingsBase):
     version = "2"
-    simulator = "Golfsimulator"  # Fenstertitel des Simulators
-    programm = "Golfsimulator.exe"
 
     def __init__(self, app_paths):
         SettingsBase.__init__(self,
@@ -37,14 +36,13 @@ class Settings(SettingsBase):
                 name='settings',
                 ext='.json'
             ), {
-                "ip_address": "127.0.0.1",
-                "port": 921,
+                "simulator": CLUBHOUSE,
+                "simulator_profiles": {},
+                **SIMULATORS[CLUBHOUSE]["werte"],
                 "api_version": "1",
                 "device_id": LaunchMonitor.R10_BT,
                 "units": "Yards",
                 "gspro_path": "",
-                "grspo_window_name": Settings.simulator,
-                "gspro_api_window_name": Settings.simulator,
                 "gspro_config_window_name": "GSPro Configuration",
                 "gspro_play_button_label": "Play!",
                 "default_device": "None",
@@ -98,20 +96,8 @@ class Settings(SettingsBase):
         if not isinstance(code, str) or not re.fullmatch(r'[A-F0-9]{8}', code):
             self.phone_capture_code = secrets.token_hex(4).upper()
             save = True
-        # Übernommene GSPro-Einstellungen auf den Simulator umstellen
-        for name in ('grspo_window_name', 'gspro_api_window_name'):
-            if getattr(self, name, None) != Settings.simulator:
-                setattr(self, name, Settings.simulator)
-                save = True
-        if os.path.basename(self.gspro_path) != Settings.programm or not os.path.exists(self.gspro_path):
-            pfad = ''
-            for ordner in ('../Golfsimulator', 'Golfsimulator', '..', '.'):
-                if os.path.isfile(os.path.join(ordner, Settings.programm)):
-                    pfad = os.path.abspath(os.path.join(ordner, Settings.programm))
-                    break
-            if pfad != self.gspro_path:
-                self.gspro_path = pfad
-                save = True
+        if self.__load_simulator():
+            save = True
         if not hasattr(self, 'gspro_config_window_name'):
             self.gspro_config_window_name = "GSPro Configuration"
             save = True
@@ -172,6 +158,41 @@ class Settings(SettingsBase):
             save = True
         if save:
             super().save()
+
+    def __load_simulator(self):
+        """Gewählten Simulator prüfen, Einstellungen von früher übernehmen. True, wenn sich etwas geändert hat."""
+        before = {key: getattr(self, key, None) for key in ("simulator", *PROFILE_KEYS)}
+        if not isinstance(getattr(self, "simulator_profiles", None), dict):
+            self.simulator_profiles = {}
+        path = getattr(self, "gspro_path", "") or ""
+        if getattr(self, "simulator", None) not in SIMULATORS:
+            # Einstellungen von vor der Auswahl: weiter mit The Clubhouse, ein GSPro-Pfad bleibt für die Auswahl erhalten
+            self.simulator = CLUBHOUSE
+            if path and os.path.basename(path) not in (f"{OLD_NAME}.exe", *SIMULATORS[CLUBHOUSE]["programme"]):
+                self.simulator_profiles[GSPRO] = {**SIMULATORS[GSPRO]["werte"], "gspro_path": path}
+                path = ""
+            for key in ("grspo_window_name", "gspro_api_window_name"):
+                setattr(self, key, SIMULATORS[CLUBHOUSE]["werte"][key])
+        # Ein eingetragener Pfad bleibt stehen, auch wenn die Datei gerade fehlt
+        self.gspro_path = path if os.path.isfile(path) else find_program(self.simulator) or path
+        return before != {key: getattr(self, key, None) for key in before}
+
+    @property
+    def simulator_name(self):
+        return SIMULATORS[self.simulator]["name"]
+
+    def select_simulator(self, simulator):
+        """Wechselt den Simulator. Beim ersten Mal gelten seine Standardwerte, danach die zuletzt benutzten."""
+        if simulator == self.simulator:
+            return
+        self.simulator_profiles[self.simulator] = {key: getattr(self, key) for key in PROFILE_KEYS}
+        values = {**defaults(simulator), **self.simulator_profiles.get(simulator, {})}
+        self.simulator = simulator
+        for key in PROFILE_KEYS:
+            setattr(self, key, values[key])
+        if not self.gspro_path:
+            self.gspro_path = find_program(simulator)
+        self.save()
 
     def local_gspro(self):
         local = False

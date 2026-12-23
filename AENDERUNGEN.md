@@ -47,5 +47,8 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 
 ## 23. Dezember 2026
 
-- Neuer Schalter **Kamerawerte an The Clubhouse senden** im Block **Handy**, ab Werk aus. Im Modus „Handykamera“ schickt der Connector die Modellwerte als Schlag an den Simulator, zum Beispiel bei Luftbällen. Gesendet wird nur, wenn Ballgeschwindigkeit, Abflugwinkel, Richtung und Spin für den aktuellen Schläger „brauchbar“ sind. Sonst nennt das Ausgabefenster den Grund.
+- Neuer Schalter **Kamerawerte an den Simulator senden** im Block **Handy**, ab Werk aus. Im Modus „Handykamera“ schickt der Connector die Modellwerte als Schlag an den Simulator, zum Beispiel bei Luftbällen. Gesendet wird nur, wenn Ballgeschwindigkeit, Abflugwinkel, Richtung und Spin für den aktuellen Schläger „brauchbar“ sind. Sonst nennt das Ausgabefenster den Grund.
 - Das Modell merkt sich, mit welchen Schlägern jeder Wert gelernt wurde.
+- Simulator auf der Hauptseite wählbar: **The Clubhouse** oder **GSPro**, jeweils mit passenden Standardeinstellungen und eigenen gemerkten Werten. Bei GSPro wartet der Connector wieder auf das Fenster „APIv1 Connect“.
+- Der Connector findet und startet jetzt `TheClubhouse.exe`. Bisher suchte er noch nach dem alten Namen `Golfsimulator.exe`. Der Simulator startet nur noch mit, wenn der automatische Start in den Einstellungen eingeschaltet ist.
+- Läuft beim Verbinden der andere Simulator, warnt das Protokoll.

@@ -156,6 +156,22 @@ def crest(height=44):
     return pixmap.scaledToHeight(height, Qt.SmoothTransformation)
 
 
+def simulator_icon(simulator):
+    """The Clubhouse bekommt das GB-Wappen, GSPro das Symbol seines Startprogramms."""
+    if simulator != "clubhouse":
+        return QIcon(":/ico/ico/GSPLauncher_32512.ico")
+    logo, square = crest(54), QPixmap(64, 64)
+    square.fill(Qt.transparent)
+    painter = QPainter(square)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(DARK))  # dunkler Grund, sonst verschwindet das Gold auf der goldenen Markierung
+    painter.drawRoundedRect(0, 0, 64, 64, 12, 12)
+    painter.drawPixmap((64 - logo.width()) // 2, 5, logo)
+    painter.end()
+    return QIcon(square)
+
+
 def draw_symbols():
     """Pfeil und Haken fuer das Stylesheet als kleine Dateien ablegen, Qt nimmt dort nur Dateien an."""
     folder = Path(tempfile.gettempdir()) / "clubhouse-connector"

@@ -1,11 +1,12 @@
 from pathlib import Path
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QShowEvent
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QPlainTextEdit, QPushButton, QWidget
 from src.SettingsForm_ui import Ui_SettingsForm
 from src.appdata import AppDataPaths
 from src.devices import Devices
 from src.settings import Settings, LaunchMonitor
+from src.simulators import defaults
 
 
 class SettingsForm(QWidget, Ui_SettingsForm):
@@ -29,6 +30,13 @@ class SettingsForm(QWidget, Ui_SettingsForm):
         self.close_button.clicked.connect(self.__close)
         self.save_button.clicked.connect(self.__save)
         self.file_browse_button.clicked.connect(self.__file_dialog)
+        self.gspro_path_edit.setLineWrapMode(QPlainTextEdit.NoWrap)
+        for bar in (self.gspro_path_edit.setHorizontalScrollBarPolicy, self.gspro_path_edit.setVerticalScrollBarPolicy):
+            bar(Qt.ScrollBarAlwaysOff)
+        self.defaults_button = QPushButton("Standardwerte")
+        self.defaults_button.setToolTip("Füllt diese Felder für den gewählten Simulator neu aus. Gilt erst nach dem Speichern.")
+        self.defaults_button.clicked.connect(self.__load_defaults)
+        self.verticalLayout_7.addWidget(self.defaults_button)
 
     def showEvent(self, event: QShowEvent) -> None:
         self.devices = Devices(self.app_paths)
@@ -88,7 +96,16 @@ class SettingsForm(QWidget, Ui_SettingsForm):
             error = False
         return error
 
+    def __load_defaults(self):
+        values = defaults(self.settings.simulator)
+        self.ipaddress_edit.setPlainText(values["ip_address"])
+        self.port_edit.setPlainText(str(values["port"]))
+        self.gspro_window_name.setPlainText(values["grspo_window_name"])
+        self.gspro_api_window_name.setPlainText(values["gspro_api_window_name"])
+        self.gspro_path_edit.setPlainText(values["gspro_path"] or self.gspro_path_edit.toPlainText())
+
     def __load_values(self):
+        self.r10_settings_groupbox_2.setTitle(self.settings.simulator_name)
         self.ipaddress_edit.setPlainText(self.settings.ip_address)
         self.port_edit.setPlainText(str(self.settings.port))
         self.gspro_path_edit.setPlainText(str(self.settings.gspro_path))

@@ -7,6 +7,16 @@ Android-Quellcode liegt unter `android/`. Die signierte [Kamera-App](https://git
 3. Öffne **Golf Connector Kamera** unter Android 10 oder neuer. Verbinde Handy und PC mit demselben lokalen Netzwerk. Gib die IPv4-Adresse des PCs und den Verbindungscode ein.
 4. Warte, bis der Connector das Handy als **aufnahmebereit** anzeigt. Tippe auf **Testclip**. Der Clip erscheint nach einigen Sekunden auf der Hauptseite.
 
+## Simulator wählen
+
+Auf der Hauptseite wählst du links im Block **Simulator** zwischen **The Clubhouse** und **GSPro**. Der Connector lädt die passenden Einstellungen und verbindet sich mit dem gewählten Simulator. Jeder Simulator behält seine eigenen Werte für Adresse, Port, Fenstertitel und Programmpfad.
+
+- **The Clubhouse:** Das Spiel öffnet seinen Anschluss selbst. Ein Fenster „APIv1 Connect“ ist nicht nötig.
+- **GSPro:** Der Connector verbindet sich, sobald das Fenster „APIv1 Connect“ offen ist.
+- Beide nutzen Port 921. Lass deshalb nur einen der beiden Simulatoren laufen.
+- Der Connector startet den gewählten Simulator beim Programmstart mit, wenn in den Einstellungen der automatische Start eingeschaltet und die Programmdatei eingetragen ist. Findet er sie nicht selbst, wähle sie dort aus.
+- **Standardwerte** in den Einstellungen setzt die Felder des gewählten Simulators zurück.
+
 ## Bildrate und Belichtung
 
 Für die Schlägerkopf-Auswertung brauchst du **240 fps / 720p**. Der Knopf **Modus** muss „240 fps / 720p“ zeigen, und in der Statuszeile muss „gemessen 240 fps“ stehen. Erscheint dort eine Warnung wie „NUR 120 fps“, tippe auf **Modus** oder lass das Handy abkühlen.
@@ -55,7 +65,7 @@ Die Dateien liegen unter `appdata/phone-shots`. Falls die Verbindung scheitert, 
 
 ### Mit Kamerawerten spielen
 
-Im Modus **Handykamera** kann der Connector die Modellwerte als Schlag an The Clubhouse schicken, zum Beispiel für Luftbälle, die der R10 nicht misst. Setze dazu links im Block **Handy** den Haken bei **Kamerawerte an The Clubhouse senden**. Ab Werk ist er aus.
+Im Modus **Handykamera** kann der Connector die Modellwerte als Schlag an The Clubhouse schicken, zum Beispiel für Luftbälle, die der R10 nicht misst. Setze dazu links im Block **Handy** den Haken bei **Kamerawerte an den Simulator senden**. Ab Werk ist er aus.
 
 - Ein Schlag geht nur raus, wenn Ballgeschwindigkeit, Abflugwinkel, Richtung und Spin auf der Seite **Modell** alle „brauchbar“ sind und je mindestens drei Lernschläge mit dem aktuellen Schläger enthalten. Unter dem Haken steht, was noch fehlt. Nach dem Update einmal **Neu lernen** klicken, damit das Modell die Schläger kennt.
 - Gelernt wird aus Originalbällen mit R10-Werten. Beim Luftball schätzt das Modell also, wie ein Originalball mit diesem Schwung geflogen wäre.
