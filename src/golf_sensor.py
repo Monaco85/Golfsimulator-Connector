@@ -2,6 +2,9 @@
 
 Der Sensor schickt Schläge als Open-Connect-JSON in Stücken und bekommt die Schlägerwahl des Simulators.
 Der R10 läuft gleichzeitig weiter.
+
+Alles Bluetooth läuft in einem eigenen Thread: Qt wartet unter Windows beim Einlesen der Dienste ohne Zeitlimit auf
+das System. Im Hauptthread fror dabei das ganze Programm ein.
 """
 import codecs
 import json
@@ -10,7 +13,7 @@ import math
 
 from PySide6.QtBluetooth import (QBluetoothDeviceDiscoveryAgent, QBluetoothUuid, QLowEnergyController,
                                  QLowEnergyService)
-from PySide6.QtCore import QByteArray, QObject, QTimer, QUuid, Signal
+from PySide6.QtCore import QByteArray, QObject, QThread, QTimer, QUuid, Signal, Slot
 
 from src.phone_capture import club_code
 
@@ -25,6 +28,8 @@ CONNECT_MS = 20000    # so lange darf der Verbindungsaufbau dauern
 RETRY_MS = 5000
 SETTLE_MS = 250        # Pause zwischen den Schritten, wie beim R10
 CHUNK = 20            # passt immer in ein Bluetooth-Paket
+CLOSE_MS = 2000       # so lange wartet das Programm beim Ausschalten auf den Bluetooth-Thread
+STUCK = []            # hängende Threads: Qt bricht das Programm ab, wenn ein laufender QThread gelöscht wird
 
 
 def number(data, key):
@@ -80,15 +85,44 @@ def split_messages(text):
 
 
 class GolfSensor(QObject):
+    """Nach start_thread() von außen nur noch über die …_wanted-Signale und shutdown() bedienen."""
     shot = Signal(dict)
     state = Signal(bool, str)  # verbunden, Meldung
     ready = Signal(bool)       # Schläger steht ruhig in der Ansprechposition
     info = Signal(dict)        # Zustand und Einstellungen des Sensors
+    search_wanted, command_wanted, club_wanted, close_wanted = Signal(), Signal(str), Signal(object), Signal()
 
     def __init__(self):
         super().__init__()
-        self.player = self.device = self.controller = self.service = None
+        self.player = self.device = self.controller = self.service = self.worker_thread = None
         self.connected = self.closed = False
+        self.search_wanted.connect(self.search)
+        self.command_wanted.connect(self.command)
+        self.club_wanted.connect(self.club_selected)
+        self.close_wanted.connect(self.close)
+
+    def start_thread(self):
+        self.worker_thread = QThread()
+        self.moveToThread(self.worker_thread)
+        self.worker_thread.started.connect(self.setup)
+        self.worker_thread.finished.connect(self.deleteLater)
+        self.worker_thread.start()
+
+    def shutdown(self):
+        """Vom Hauptthread aus beenden, ohne auf einen hängenden Bluetooth-Aufruf endlos zu warten."""
+        self.closed = True
+        self.close_wanted.emit()
+        thread = self.worker_thread
+        if thread is None:
+            self.deleteLater()
+            return
+        if not thread.wait(CLOSE_MS):
+            logging.debug("Golfsensor: Bluetooth-Thread hängt und wird zurückgelassen")
+            STUCK.append((self, thread))
+
+    @Slot()
+    def setup(self):
+        """Läuft im eigenen Thread, damit Suche und Zeitgeber dort entstehen."""
         self.agent = QBluetoothDeviceDiscoveryAgent(self)
         self.agent.deviceDiscovered.connect(self.found)
         self.agent.errorOccurred.connect(self.search_failed)
@@ -100,6 +134,7 @@ class GolfSensor(QObject):
 
     # ------------------------------------------------------------------ Suchen
 
+    @Slot()
     def search(self):
         if self.closed or self.controller or self.search_timer.isActive():
             return
@@ -221,17 +256,22 @@ class GolfSensor(QObject):
         for start in range(0, len(data), CHUNK):
             self.service.writeCharacteristic(characteristic, QByteArray(data[start:start + CHUNK]))
 
+    @Slot(str)
     def command(self, text):
         self.send({"Golf": text})
 
+    @Slot(object)
     def club_selected(self, club_data):
         self.player = club_data
         if club_data:
             player = club_data["Player"]
             self.send({"Code": 201, "Player": {"Handed": player.get("Handed", "RH"), "Club": player["Club"]}})
 
+    @Slot()
     def close(self):
         self.closed = True
         self.stop_search()
         self.retry_timer.stop()
         self.drop()
+        if self.worker_thread:  # erst nach dem Aufräumen, sonst bliebe close() ungelesen liegen
+            self.worker_thread.quit()

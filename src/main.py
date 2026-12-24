@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from PySide6 import QtWidgets
@@ -5,6 +6,7 @@ from src import clubhouse_style
 from src.MainWindow import MainWindow
 from src.erststart import frage
 from src.get_mutex import GetMutex
+from src.golf_sensor import STUCK
 
 
 def main():
@@ -25,3 +27,7 @@ def main():
     window.show()
 
     app.exec()
+    if STUCK:
+        # Ein hängender Bluetooth-Thread lässt sich nicht beenden, und Qt würde beim Aufräumen abstürzen
+        logging.shutdown()
+        os._exit(0)

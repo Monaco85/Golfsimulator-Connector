@@ -69,7 +69,7 @@ class SensorPage(QWidget):
         row.addWidget(self.sound)
         row.addWidget(self.status, 1)
         self.search = QPushButton("Neu suchen")
-        self.search.clicked.connect(lambda: self.sensor and self.sensor.search())
+        self.search.clicked.connect(lambda: self.sensor and self.sensor.search_wanted.emit())
         row.addWidget(self.search)
         restart = QPushButton("Neu anlernen")
         restart.setToolTip("Nach einem Umbau des Sensors: alle bisherigen Schläge abwählen. Gelöscht wird nichts.")
@@ -168,14 +168,14 @@ class SensorPage(QWidget):
             sensor.info.connect(self.show_info)
             sensor.state.connect(self.connection_changed)
             sensor.club_selected(self.club_data)
-            sensor.search()
+            sensor.start_thread()
+            sensor.search_wanted.emit()
         else:
             self.show_ready()
 
     def close_sensor(self):
         if self.sensor:
-            self.sensor.close()
-            self.sensor.deleteLater()
+            self.sensor.shutdown()
             self.sensor = None
         self.connected = self.sensor_ready = False
 
@@ -196,9 +196,11 @@ class SensorPage(QWidget):
 
     def command(self, text):
         if self.sensor:
-            self.sensor.command(text)
+            self.sensor.command_wanted.emit(text)
 
     def show_info(self, info):
+        if self.sensor is None:  # kam noch aus dem Bluetooth-Thread nach
+            return
         self.info.setText(" · ".join(str(info[key]) for key in ("State", "Text") if info.get(key)))
         self.mounted.setCurrentIndex(max(0, self.mounted.findData(info.get("Mounted"))))
         self.left_handed.setChecked(info.get("Left") is True)
@@ -234,7 +236,7 @@ class SensorPage(QWidget):
     def club_selected(self, club_data):
         self.club_data = club_data
         if self.sensor:
-            self.sensor.club_selected(club_data)
+            self.sensor.club_wanted.emit(club_data)
         self.show_ready()
 
     @property
@@ -248,7 +250,7 @@ class SensorPage(QWidget):
     # ------------------------------------------------------------------ Schläge
 
     def sensor_shot(self, sensor):
-        if self.club == "PT":
+        if self.sensor is None or self.club == "PT":
             return
         club = sensor.get("club") or self.club
         self.model.sensor_shot(sensor, club)

@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -12,10 +13,11 @@ import numpy as np
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtBluetooth import QLowEnergyController, QLowEnergyService
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
-from src.golf_sensor import SERVICE, read_shot, split_messages
+from src import golf_sensor
+from src.golf_sensor import SERVICE, GolfSensor, read_shot, split_messages
 from src.sensor_model import MATCH_SECONDS, MIN_SHOTS, SensorModel
 
 # So schickt die Firmware einen Schlag (golfsensor/test/test_kern.cpp)
@@ -227,6 +229,77 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(split_messages('x{"a":1}{"b":{"c":2}}{"d'), ([{"a": 1}, {"b": {"c": 2}}], '{"d'))
 
 
+class ThreadTest(unittest.TestCase):
+    """Hängt Bluetooth, darf nur der eigene Thread stehen, nicht das Programm."""
+
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        self.release, self.threads, test = threading.Event(), [], self
+        self.addCleanup(self.release.set)
+
+        class Agent(FakeAgentFactory):
+            def start(self, _):
+                super().start(_)
+                self.deviceDiscovered.emit(FakeDevice("Golfsensor"))
+
+        class Controller(FakeController):
+            made, blocks = [], False
+
+            def discoverServices(self):
+                test.threads.append(threading.get_ident())
+                if self.blocks:
+                    test.release.wait(20)
+                super().discoverServices()
+
+        self.controller = Controller
+        for fake in (patch("src.golf_sensor.QBluetoothDeviceDiscoveryAgent", Agent),
+                     patch("src.golf_sensor.QLowEnergyController", Controller), patch("src.golf_sensor.SETTLE_MS", 1),
+                     patch("src.golf_sensor.CLOSE_MS", 200)):
+            fake.start()
+            self.addCleanup(fake.stop)
+
+    def pump(self, done, seconds=5):
+        deadline = time.monotonic() + seconds
+        while not done() and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertTrue(done())
+
+    def test_works_in_its_own_thread(self):
+        sensor, states = GolfSensor(), []
+        sensor.state.connect(lambda connected, _: states.append(connected))
+        sensor.start_thread()
+        sensor.search_wanted.emit()
+        self.pump(lambda: True in states)
+        self.assertNotIn(threading.get_ident(), self.threads)
+        sensor.command_wanted.emit("haltung1")
+        received = self.controller.made[0].service
+        self.pump(lambda: b"haltung1" in received.received)
+        thread = sensor.worker_thread
+        sensor.shutdown()
+        self.assertTrue(thread.isFinished())
+        self.assertIsNone(sensor.controller)  # aufgeräumt, bevor der Thread endet
+
+    def test_window_stays_alive_while_bluetooth_hangs(self):
+        self.controller.blocks = True
+        beats, timer = [], QTimer()
+        timer.timeout.connect(lambda: beats.append(time.monotonic()))
+        timer.start(10)
+        sensor = GolfSensor()
+        sensor.start_thread()
+        sensor.search_wanted.emit()
+        self.pump(lambda: self.threads)
+        beats.clear()
+        self.pump(lambda: len(beats) >= 20, 2)
+        started, thread = time.monotonic(), sensor.worker_thread
+        sensor.shutdown()
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertIn(thread, [stuck for _, stuck in golf_sensor.STUCK])
+        self.release.set()
+        self.assertTrue(thread.wait(3000))
+        golf_sensor.STUCK.clear()
+
+
 class WindowTest(unittest.TestCase):
     def pump(self, done, seconds=5):
         deadline = time.monotonic() + seconds
@@ -249,7 +322,9 @@ class WindowTest(unittest.TestCase):
             FakeController.made.clear()
             FakeController.reachable = True
             fakes = (patch("src.golf_sensor.QBluetoothDeviceDiscoveryAgent", FakeAgentFactory),
-                     patch("src.golf_sensor.QLowEnergyController", FakeController), patch("src.golf_sensor.RETRY_MS", 20))
+                     patch("src.golf_sensor.QLowEnergyController", FakeController), patch("src.golf_sensor.RETRY_MS", 20),
+                     # Hier zählt der Ablauf: ohne eigenen Thread kommt jede Nachricht sofort an
+                     patch.object(GolfSensor, "start_thread", GolfSensor.setup))
             for fake in fakes:
                 fake.start()
                 self.addCleanup(fake.stop)
