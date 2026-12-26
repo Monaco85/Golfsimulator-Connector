@@ -62,6 +62,10 @@ jobs:
             throw 'Die Connector-EXE fehlt.'
           }
           Copy-Item -Path '*.traineddata', 'LICENSE', 'README.md', 'HINWEISE.md', 'AENDERUNGEN.md', 'Handy-Aufnahme.md' -Destination $folder
+          Copy-Item -Path 'firmware' -Destination $folder -Recurse
+          if (-not (Test-Path -LiteralPath "$folder/firmware/golfsensor.ino.bin" -PathType Leaf)) {
+            throw 'Die Firmware für den Golfsensor fehlt.'
+          }
           python tools/lizenzen.py "$folder/Lizenzen"
           if ($LASTEXITCODE -ne 0) { throw 'Die Lizenztexte fehlen.' }
           # Daran erkennt der Updater, welche Fassung läuft

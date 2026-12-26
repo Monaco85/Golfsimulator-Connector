@@ -10,6 +10,8 @@
 
 **The Clubhouse:** Der Simulator ist ein eigenes Programm mit eigener Lizenz. Er gehört nicht zu diesem Repository.
 
+**Golfsensor-Firmware:** Die Dateien im Ordner `firmware` sind ein eigenes Programm für den Golfsensor und stehen nicht unter der GPL. Du darfst sie benutzen und unverändert weitergeben, der Quellcode ist nicht veröffentlicht. Näheres steht in [firmware/LIESMICH.md](firmware/LIESMICH.md).
+
 **Inoffiziell:** Dieses Programm stammt nicht von springbok, GSPro, Garmin oder Rapsodo und wird von ihnen nicht unterstützt. Alle Marken gehören ihren Inhabern.
 
 **Fremde Bestandteile:** Die Lizenztexte liegen in der Windows-ZIP im Ordner `Lizenzen`.
@@ -23,6 +25,8 @@
 **Name and crest:** The names “The Clubhouse”, “The Clubconnector” and “Golf Bitches” and the GB crest belong to Golf Bitches and are not covered by the GPL. You may pass them on with the unmodified program. If you distribute a modified version, please use your own name and logo. The crest is stored in `src/clubhouse_style.py` (`CREST`) and `src/ico/clubconnector.ico`.
 
 **The Clubhouse:** The simulator is a separate program with its own license. It is not part of this repository.
+
+**Golf sensor firmware:** The files in the `firmware` folder are a separate program for the golf sensor and are not covered by the GPL. You may use them and pass them on unmodified; the source code is not published. See [firmware/LIESMICH.md](firmware/LIESMICH.md).
 
 **Unofficial:** This program is not made, endorsed or supported by springbok, GSPro, Garmin or Rapsodo. All trademarks belong to their owners.
 

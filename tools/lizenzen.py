@@ -33,6 +33,12 @@ PACKAGES = {
     "packaging": ("Apache-2.0 oder BSD-2-Clause", "https://github.com/pypa/packaging"),
     "pyinstaller": ("GPL-2.0-or-later mit Ausnahme für gebaute Programme", "https://github.com/pyinstaller/pyinstaller"),
 }
+# Fremde Teile in firmware/golfsensor.ino.bin
+FIRMWARE = {
+    "Golfsensor: Arduino-Kern für ESP32 3.3.6": ("LGPL-2.1-or-later", "https://github.com/espressif/arduino-esp32", "LGPL-3.0.txt, GPL-3.0.txt"),
+    "Golfsensor: BLE-Bibliothek, ESP-IDF 5.5, NimBLE, Mbed TLS": ("Apache-2.0", "https://github.com/espressif/esp-idf", "Apache-2.0.txt"),
+    "Golfsensor: FreeRTOS, Newlib, GCC-Laufzeit": ("MIT, BSD, GPL-3.0 mit Ausnahme", "https://github.com/espressif/esp-idf", "ESP32-Firmware.txt"),
+}
 # Diese Pakete liefern den Text ihrer freien Lizenz nicht mit
 LGPL = {"PySide6", "PySide6_Essentials", "PySide6_Addons", "shiboken6"}
 
@@ -51,6 +57,8 @@ def collect(target):
     shutil.copy2(python, target / "Python.txt")
     shutil.copy2(ROOT / "licenses" / "LGPL-3.0.txt", target / "LGPL-3.0.txt")
     shutil.copy2(ROOT / "LICENSE", target / "GPL-3.0.txt")
+    shutil.copy2(ROOT / "licenses" / "ESP32-Firmware.txt", target / "ESP32-Firmware.txt")
+    shutil.copy2(next(license_files("requests")), target / "Apache-2.0.txt")
     rows = [f"| Python {sys.version.split()[0]} | PSF-2.0 | https://www.python.org | Python.txt |"]
     for package, (name, source) in PACKAGES.items():
         if package in LGPL:
@@ -64,9 +72,10 @@ def collect(target):
             if not texts:
                 raise SystemExit(f"Kein Lizenztext gefunden: {package}")
         rows.append(f"| {package} {metadata.version(package)} | {name} | {source} | {', '.join(texts)} |")
+    rows += [f"| {part} | {name} | {source} | {texts} |" for part, (name, source, texts) in FIRMWARE.items()]
     (target / "UEBERSICHT.md").write_text(
         "# Fremde Bestandteile von The Clubconnector\n\n"
-        "The Clubconnector selbst steht unter der GPL-3.0. Diese Bestandteile werden mitgeliefert:\n\n"
+        "The Clubconnector selbst steht unter der GPL-3.0. Die Golfsensor-Firmware im Ordner `firmware` ist ein eigenes Programm, siehe dort `LIESMICH.md`. Diese Bestandteile werden mitgeliefert:\n\n"
         "| Bestandteil | Lizenz | Quellcode | Text in diesem Ordner |\n|---|---|---|---|\n" + "\n".join(rows) +
         "\n\nQt und PySide6 liegen als einzelne Dateien im Ordner `_internal` und lassen sich dort durch eigene Fassungen ersetzen.\n"
         "Tesseract: https://github.com/tesseract-ocr/tesseract · Leptonica: https://github.com/DanBloomberg/leptonica · "

@@ -42,7 +42,7 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Aussehen an The Clubhouse angelehnt.
 - Der Erststart übernimmt auch die Handyschläge eines bisherigen Connectors.
 - Der Treffmoment wird aus der Ballspur auf Bruchteile eines Bilds bestimmt. Meldet sich der R10 ungewöhnlich spät, wird der ganze Clip abgesucht.
-- Neue Seite **Sensor**: Der Golfsensor (ESP32 am Schläger) verbindet sich per WLAN auf Port 9234 und läuft gleichzeitig mit dem Garmin R10. Beim Anlernen spielt der R10, und aus gemeinsamen Schlägen wird gelernt, den Sensor an den R10 anzugleichen. Beim Spielen gehen die angeglichenen Sensorwerte an den Simulator. Gemeinsame Schläge liegen in `appdata/sensor-schlaege.json`.
+- Neue Seite **Sensor**: Der Golfsensor (ESP32 am Schläger) verbindet sich per Bluetooth, wird selbst gefunden und läuft gleichzeitig mit dem Garmin R10. Beim Anlernen spielt der R10, und aus gemeinsamen Schlägen wird gelernt, den Sensor an den R10 anzugleichen. Beim Spielen gehen die angeglichenen Sensorwerte an den Simulator. Gemeinsame Schläge liegen in `appdata/sensor-schlaege.json`.
 - Seite **Sensor** zeigt groß „Bereit“ und gibt einen Ton, sobald der Schläger 0,5 s ruhig am Ball steht. Beim Anlernen muss auch der R10 messbereit sein.
 
 ## 23. Dezember 2026
@@ -58,3 +58,8 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Das GB-Wappen oben rechts öffnet die Webseite von The Clubhouse. Spenden- und Shop-Knopf entfernt. springbok, der Autor des Originals, steht im „About“-Fenster und in der README.
 - **Updates im Programm:** Der Pfeil oben rechts sucht bei GitHub nach einem neueren Build, lädt ihn, prüft ihn und startet neu. Einstellungen, Schläge, Videos und die Putt-Kamera bleiben. Klappt der Tausch nicht, kommt die bisherige Fassung zurück.
 - Den Knopf „Beenden“ (Tür) entfernt. Das Programm schließt über das X am Fenster.
+
+## 26. Dezember 2026
+
+- Der Golfsensor verbindet sich jetzt per **Bluetooth** statt über WLAN. Kalibrieren, Schläger, Linkshänder und „Schwünge ohne Ball zählen“ lassen sich auf der Seite **Sensor** einstellen. Bluetooth läuft getrennt vom Fenster, damit der Connector nicht einfriert.
+- Neuer Knopf **Firmware aktualisieren …** auf der Seite **Sensor**: spielt eine neue Firmware per Bluetooth auf den Golfsensor. Die aktuelle Firmware liegt bei, und ist sie neuer als die im Sensor, weist der Connector darauf hin. Reißt der Funk ab, geht es an derselben Stelle weiter. Startet sie nicht richtig, kehrt der Sensor von selbst zur bisherigen zurück.

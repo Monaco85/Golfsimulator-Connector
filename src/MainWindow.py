@@ -479,7 +479,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_timer.stop()
         self.updater.shutdown()
         self.shots_page.shutdown()
-        self.sensor_page.close_server()
+        self.sensor_page.close_sensor()
         if self.phone_capture:
             self.phone_capture.close()
             self.phone_capture = None

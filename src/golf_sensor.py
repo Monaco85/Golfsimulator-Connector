@@ -1,21 +1,42 @@
-"""Empfang des Golfsensors (ESP32 am Schläger), unabhängig vom gewählten Launch Monitor.
+"""Bluetooth-Verbindung zum Golfsensor (ESP32 am Schläger), unabhängig vom gewählten Launch Monitor.
 
-Der Sensor verbindet sich per TCP und schickt Schläge als Open-Connect-JSON. Er bekommt dafür die
-Schlägerwahl des Simulators. Der R10 läuft gleichzeitig weiter.
+Der Sensor schickt Schläge als Open-Connect-JSON in Stücken und bekommt die Schlägerwahl des Simulators.
+Der R10 läuft gleichzeitig weiter.
+
+Alles Bluetooth läuft in einem eigenen Thread: Qt wartet unter Windows beim Einlesen der Dienste ohne Zeitlimit auf
+das System. Im Hauptthread fror dabei das ganze Programm ein.
 """
+import codecs
 import json
 import logging
 import math
-import select
-import socket
-from threading import Event, Lock, Thread
+import re
+import zlib
+from collections import deque
+from datetime import datetime
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtBluetooth import (QBluetoothDeviceDiscoveryAgent, QBluetoothUuid, QLowEnergyController,
+                                 QLowEnergyService)
+from PySide6.QtCore import QByteArray, QObject, QThread, QTimer, QUuid, Signal, Slot
 
 from src.phone_capture import club_code
 
-PORT = 9234
+NAME = "Golfsensor"
+# Wie in golfsensor/funk.h
+SERVICE, FROM_SENSOR, TO_SENSOR = (QBluetoothUuid(QUuid(f"{{7c1f000{n}-5a2e-4d0b-9c36-60f5a1e0c0de}}"))
+                                    for n in (1, 2, 3))
+CLUBS = ("DR", "W3", "W5", "H3", "H4", "I4", "I5", "I6", "I7", "I8", "I9", "PW", "GW", "SW", "LW")  # wie in golfsensor/schwungkern.h
 MAX_BUFFER = 16384
+SEARCH_MS = 120000    # danach nur auf Knopfdruck weitersuchen: Dauersuche kann unter Windows den R10 stören
+CONNECT_MS = 20000    # so lange darf der Verbindungsaufbau dauern
+RETRY_MS = 5000
+SETTLE_MS = 250        # Pause zwischen den Schritten, wie beim R10
+CHUNK = 20            # passt immer in ein Bluetooth-Paket
+UPLOAD_MS = 20000     # so lange darf beim Firmware-Update nichts vorangehen
+ANSWER_MS = 6000      # so lange darf der Sensor auf den Update-Befehl nicht antworten
+UPLOAD_TRIES = 8      # so oft hintereinander darf der Funk beim Firmware-Update abreißen, ohne dass es weitergeht
+CLOSE_MS = 2000       # so lange wartet das Programm beim Ausschalten auf den Bluetooth-Thread
+STUCK = []            # hängende Threads: Qt bricht das Programm ab, wenn ein laufender QThread gelöscht wird
 
 
 def number(data, key):
@@ -54,6 +75,32 @@ def read_ready(message):
     return options.get("LaunchMonitorIsReady") is True if isinstance(options, dict) and options.get("IsHeartBeat") else None
 
 
+def read_firmware(data):
+    """Stand einer Firmware-Datei, z. B. „Dec 26 2026 14:03:11“. ValueError, wenn sie nicht auf den Sensor darf.
+
+    Der Sensor ist eingeklebt: Eine Firmware ohne Funk-Update ließe sich nicht mehr ersetzen."""
+    if len(data) < 48 or data[0] != 0xE9 or data[32:36] != b"\x32\x54\xcd\xab":
+        raise ValueError("Das ist keine Firmware-Datei. Richtig ist „golfsensor.ino.bin“, nicht „bootloader“ oder „merged“.")
+    if int.from_bytes(data[12:14], "little") != 5:
+        raise ValueError("Diese Firmware ist für einen anderen Chip, der Sensor hat einen ESP32-C3.")
+    if len(data) > 0x140000:
+        raise ValueError("Die Firmware ist zu groß für den Sensor.")
+    stand = re.search(rb"GOLFSENSOR-UPDATE-1 (\w{3} [ \d]\d \d{4} \d\d:\d\d:\d\d)", data)
+    if not stand:
+        raise ValueError("Das ist keine Golfsensor-Firmware mit Funk-Update. Danach wäre der Sensor nur noch per USB erreichbar.")
+    return stand[1].decode("ascii")
+
+
+def firmware_time(stand):
+    """„Dec 26 2026 14:03:11“ als Zeitpunkt zum Vergleichen, unabhängig von der Sprache des PCs. None: unlesbar."""
+    try:
+        month, day, year, clock = stand.split()
+        number = "JanFebMarAprMayJunJulAugSepOctNovDec".index(month) // 3 + 1
+        return datetime(int(year), number, int(day), *map(int, clock.split(":")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def split_messages(text):
     """Vollständige JSON-Objekte und der unfertige Rest."""
     decoder, messages = json.JSONDecoder(), []
@@ -70,89 +117,307 @@ def split_messages(text):
         text = text[end:]
 
 
-class GolfSensorServer(QObject):
+class GolfSensor(QObject):
+    """Nach start_thread() von außen nur noch über die …_wanted-Signale und shutdown() bedienen."""
     shot = Signal(dict)
-    state = Signal(bool, str)
-    ready = Signal(bool)  # Schläger steht ruhig in der Ansprechposition
+    state = Signal(bool, str)  # verbunden, Meldung
+    ready = Signal(bool)       # Schläger steht ruhig in der Ansprechposition
+    info = Signal(dict)        # Zustand und Einstellungen des Sensors
+    update = Signal(str, str)  # Firmware-Update: läuft (Prozent), wartet, neustart, fehler (Grund)
+    search_wanted, command_wanted, club_wanted, close_wanted = Signal(), Signal(str), Signal(object), Signal()
+    update_wanted = Signal(object)  # Inhalt der Firmware-Datei
 
-    def __init__(self, port=PORT, address="0.0.0.0"):
+    def __init__(self):
         super().__init__()
-        self.stop_event, self.lock, self.client, self.player = Event(), Lock(), None, None
-        # Unter Windows darf kein zweites Programm denselben Port mitbenutzen
-        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        self.player = self.device = self.controller = self.service = self.worker_thread = None
+        self.connected = self.closed = False
+        self.image, self.block, self.sent, self.percent = None, None, 0, -1  # laufendes Firmware-Update
+        self.version, self.before, self.running, self.tries, self.resuming = "", "", "", 0, False
+        self.waiting = deque()     # Stücke, die noch raus müssen. Das erste ist unterwegs und noch nicht bestätigt
+        self.search_wanted.connect(self.search)
+        self.command_wanted.connect(self.command)
+        self.club_wanted.connect(self.club_selected)
+        self.close_wanted.connect(self.close)
+        self.update_wanted.connect(self.start_update)
+
+    def start_thread(self):
+        self.worker_thread = QThread()
+        self.moveToThread(self.worker_thread)
+        self.worker_thread.started.connect(self.setup)
+        self.worker_thread.finished.connect(self.deleteLater)
+        self.worker_thread.start()
+
+    def shutdown(self):
+        """Vom Hauptthread aus beenden, ohne auf einen hängenden Bluetooth-Aufruf endlos zu warten."""
+        self.closed = True
+        self.close_wanted.emit()
+        thread = self.worker_thread
+        if thread is None:
+            self.deleteLater()
+            return
+        if not thread.wait(CLOSE_MS):
+            logging.debug("Golfsensor: Bluetooth-Thread hängt und wird zurückgelassen")
+            STUCK.append((self, thread))
+
+    @Slot()
+    def setup(self):
+        """Läuft im eigenen Thread, damit Suche und Zeitgeber dort entstehen."""
+        self.agent = QBluetoothDeviceDiscoveryAgent(self)
+        self.agent.deviceDiscovered.connect(self.found)
+        self.agent.errorOccurred.connect(self.search_failed)
+        self.agent.finished.connect(self.search_round_finished)
+        self.search_timer, self.connect_timer, self.retry_timer, self.update_timer = (
+            QTimer(self, singleShot=True) for _ in range(4))
+        self.search_timer.timeout.connect(self.not_found)
+        self.connect_timer.timeout.connect(lambda: self.lost("Zeit abgelaufen"))
+        self.retry_timer.timeout.connect(self.connect_device)
+        self.update_timer.timeout.connect(lambda: self.lost("Der Sensor antwortet nicht mehr"))
+
+    # ------------------------------------------------------------------ Suchen
+
+    @Slot()
+    def search(self):
+        if self.closed or self.controller or self.search_timer.isActive():
+            return
+        self.retry_timer.stop()
+        self.device = None
+        self.search_timer.start(SEARCH_MS)
+        self.state.emit(False, "Sucht den Sensor …")
+        self.agent.start(QBluetoothDeviceDiscoveryAgent.DiscoveryMethod.LowEnergyMethod)
+
+    def stop_search(self):
+        self.search_timer.stop()
+        if self.agent.isActive():
+            self.agent.stop()
+
+    def found(self, device):
+        if self.search_timer.isActive() and (device.name() == NAME or SERVICE in device.serviceUuids()):
+            self.stop_search()
+            self.device = device
+            self.connect_device()
+
+    def search_round_finished(self):
+        if self.search_timer.isActive():
+            self.agent.start(QBluetoothDeviceDiscoveryAgent.DiscoveryMethod.LowEnergyMethod)
+
+    def search_failed(self, error):
+        self.stop_search()
+        logging.debug(f"Golfsensor: Suche fehlgeschlagen {error}")
+        self.state.emit(False, f"Bluetooth-Suche nicht möglich: {self.agent.errorString()}")
+
+    def not_found(self):
+        self.stop_search()
+        self.state.emit(False, "Nicht gefunden. Sensor einschalten, bewegen und „Neu suchen“ drücken")
+
+    # ------------------------------------------------------------------ Verbinden
+
+    def connect_device(self):
+        if self.closed or self.controller or self.device is None:
+            return
+        self.state.emit(False, "Verbindet …")
+        controller = self.controller = QLowEnergyController.createCentral(self.device, self)
+        controller.connected.connect(lambda: QTimer.singleShot(SETTLE_MS, self.discover_services))
+        controller.discoveryFinished.connect(self.open_service)
+        controller.errorOccurred.connect(lambda error: self.lost(str(error)))
+        controller.disconnected.connect(lambda: self.lost("getrennt"))
+        self.connect_timer.start(CONNECT_MS)
+        controller.connectToDevice()
+
+    def discover_services(self):
+        if self.controller and self.controller.state() == QLowEnergyController.ControllerState.ConnectedState:
+            self.controller.discoverServices()
+
+    def open_service(self):
+        service = self.service = self.controller.createServiceObject(SERVICE, self.controller) if self.controller else None
+        if service is None:
+            self.lost("Dienst fehlt")
+            return
+        service.stateChanged.connect(self.subscribe)
+        service.descriptorWritten.connect(self.subscribed)
+        service.characteristicChanged.connect(lambda _, data: self.receive(bytes(data)))
+        service.characteristicWritten.connect(lambda _, data: self.written(bytes(data)))
+        service.errorOccurred.connect(self.service_failed)
+        QTimer.singleShot(SETTLE_MS, lambda: self.service is service and service.discoverDetails())
+
+    def subscribe(self, state):
+        if state != QLowEnergyService.ServiceState.RemoteServiceDiscovered or self.service is None:
+            return
+        descriptor = self.service.characteristic(FROM_SENSOR).descriptor(
+            QBluetoothUuid.DescriptorType.ClientCharacteristicConfiguration)
+        if descriptor.isValid():
+            self.service.writeDescriptor(descriptor, QByteArray.fromHex(b"0100"))
+        else:
+            self.lost("Kennung fehlt")
+
+    def subscribed(self, *_):
+        if self.connected or self.service is None:
+            return
+        self.connect_timer.stop()
+        self.connected, self.buffer = True, ""
+        self.waiting.clear()
+        # Umlaute können auf zwei Stücke verteilt ankommen
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.state.emit(True, NAME)
+        self.command("status")
+        self.club_selected(self.player)
+
+    def lost(self, reason):
+        """Verbindung weg oder nicht zustande gekommen: aufräumen und zum bekannten Sensor neu verbinden."""
+        if self.controller is None:
+            return
+        logging.debug(f"Golfsensor: {reason}")
+        if self.image is not None:
+            self.tries += 1
+            if self.sent >= len(self.image):  # Sensor startet neu. Welche Firmware dann läuft, meldet er selbst
+                self.end_update("neustart")
+            elif self.tries > UPLOAD_TRIES:
+                self.end_update("fehler", "Die Funkverbindung reißt immer wieder ab")
             else:
-                self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            self.listener.bind((address, port))
-            self.listener.listen()
-        except OSError:
-            self.listener.close()
-            raise
-        self.port = self.listener.getsockname()[1]
-        self.thread = Thread(target=self.run, name="golfsensor", daemon=True)
-        self.thread.start()
-
-    def run(self):
-        buffer = ""
-        while not self.stop_event.is_set():
-            try:
-                readable, _, _ = select.select([self.listener, *([self.client] if self.client else [])], [], [], 0.25)
-                if self.listener in readable:
-                    # Neue Verbindung löst die alte ab: Nach Reset oder leerem Akku meldet sich der Sensor nie ab
-                    client, address = self.listener.accept()
-                    client.settimeout(1)
-                    self.drop()
-                    self.client, buffer = client, ""
-                    self.state.emit(True, address[0])
-                    self.send(self.player)
-                elif self.client and self.client in readable:
-                    try:
-                        data = self.client.recv(4096)
-                    except OSError:
-                        data = b""
-                    if not data:
-                        self.drop()
-                        self.state.emit(False, "")
-                        continue
-                    messages, buffer = split_messages(buffer + data.decode("utf-8", "replace"))
-                    if len(buffer) > MAX_BUFFER:
-                        buffer = ""
-                    for message in messages:
-                        self.send({"Code": 200, "Message": "Shot received successfully"})
-                        if (ready := read_ready(message)) is not None:
-                            self.ready.emit(ready)
-                        elif shot := read_shot(message):
-                            self.shot.emit(shot)
-            except (OSError, ValueError):
-                if not self.stop_event.is_set():
-                    logging.exception("Golfsensor: Verbindung gestört")
-                    self.drop()
-                    self.state.emit(False, "")
-                    self.stop_event.wait(0.5)
-
-    def send(self, message):
-        with self.lock:
-            if not message or not self.client:
-                return
-            try:
-                self.client.sendall(json.dumps(message).encode("utf-8"))
-            except OSError:
-                logging.debug("Golfsensor: Senden fehlgeschlagen")
+                self.update_timer.stop()
+                self.block, self.resuming = None, True
+                self.update.emit("wartet", str(max(self.percent, 0)))
+        self.drop()
+        if not self.closed:
+            self.state.emit(False, "Wartet auf den Sensor. Schläft er, den Schläger bewegen")
+            self.retry_timer.start(RETRY_MS)
 
     def drop(self):
-        with self.lock:
-            if self.client:
-                self.client.close()
-            self.client = None
+        controller, self.controller, self.service, self.connected = self.controller, None, None, False
+        self.connect_timer.stop()
+        if controller:
+            controller.disconnectFromDevice()
+            controller.deleteLater()
 
+    # ------------------------------------------------------------------ Nachrichten
+
+    def receive(self, data):
+        messages, self.buffer = split_messages(self.buffer + self.decoder.decode(data))
+        if len(self.buffer) > MAX_BUFFER:
+            self.buffer = ""
+        for message in messages:
+            if isinstance(message.get("Update"), dict):
+                self.update_message(message["Update"])
+            elif (ready := read_ready(message)) is not None:
+                if isinstance(message.get("Sensor"), dict):
+                    self.running = message["Sensor"].get("Version")
+                    if self.resuming:
+                        self.resume_update()
+                    self.info.emit(message["Sensor"])
+                self.ready.emit(ready)
+            elif shot := read_shot(message):
+                self.shot.emit(shot)
+
+    def send(self, message):
+        if self.connected and (self.image is None or self.resuming):  # beim Update wäre es für den Sensor Dateiinhalt
+            self.write(message)
+
+    def write(self, message):
+        data = json.dumps(message).encode("utf-8")
+        self.queue(*(data[start:start + CHUNK] for start in range(0, len(data), CHUNK)))
+
+    def queue(self, *parts):
+        """Immer nur ein Stück unterwegs, das nächste nach der Bestätigung: Windows hält sonst die Reihenfolge nicht sicher ein."""
+        idle = not self.waiting
+        self.waiting.extend(parts)
+        if idle:
+            self.write_first()
+
+    def write_first(self):
+        if self.waiting and self.service:
+            self.service.writeCharacteristic(self.service.characteristic(TO_SENSOR), QByteArray(self.waiting[0]))
+
+    def written(self, data):
+        if not self.waiting or data != self.waiting[0]:
+            return
+        self.waiting.popleft()
+        if self.waiting:
+            self.write_first()
+        elif self.image is not None and data == self.block:
+            self.block_written(data)
+
+    @Slot(str)
+    def command(self, text):
+        self.send({"Golf": text})
+
+    @Slot(object)
     def club_selected(self, club_data):
         self.player = club_data
-        self.send(club_data)
+        if club_data:
+            player = club_data["Player"]
+            self.send({"Code": 201, "Player": {"Handed": player.get("Handed", "RH"), "Club": player["Club"]}})
 
+    # ------------------------------------------------------------------ Firmware-Update, Gegenstück zu golfsensor/update.h
+
+    @Slot(object)
+    def start_update(self, image):
+        if self.image is not None:
+            return
+        if not self.connected:
+            self.update.emit("fehler", "Der Sensor ist nicht verbunden")
+            return
+        self.image, self.block, self.sent, self.percent = image, None, 0, -1
+        self.version, self.before, self.tries, self.resuming = read_firmware(image), self.running, 0, False
+        self.request_update()
+
+    def request_update(self):
+        self.write({"Golf": f"update {len(self.image)} {zlib.crc32(self.image):08x}"})
+        self.update_timer.start(ANSWER_MS)
+
+    def resume_update(self):
+        """Wieder verbunden. Vielleicht kam doch alles an und der Sensor läuft schon mit der neuen Firmware."""
+        self.resuming = False
+        if self.running == self.version != self.before:
+            self.end_update("neustart")
+        else:
+            self.request_update()
+
+    def update_message(self, message):
+        if self.image is None:
+            return
+        state = message.get("State")
+        if state == "start":
+            text = str(message.get("Text") or "0")
+            self.sent = min(int(text), len(self.image)) if text.isdecimal() else 0
+            self.update_timer.start(UPLOAD_MS)
+            self.next_block()
+        elif state == "fertig":
+            self.end_update("neustart")
+        elif state == "fehler":
+            # Neu verbinden: Ein noch unterwegs befindliches Stück der Datei soll nicht als Befehl gelesen werden
+            self.end_update("fehler", str(message.get("Text") or "Der Sensor hat abgelehnt"))
+            self.lost("Update abgelehnt")
+
+    def next_block(self):
+        mtu = self.controller.mtu()
+        size = min(mtu, 247) - 3 if mtu > 23 else CHUNK
+        self.block = self.image[self.sent:self.sent + size]
+        self.queue(self.block)
+
+    def block_written(self, data):
+        self.sent, self.block = self.sent + len(data), None
+        self.update_timer.start(UPLOAD_MS)
+        percent = self.sent * 100 // len(self.image)
+        if percent != self.percent:
+            self.percent, self.tries = percent, 0
+            self.update.emit("läuft", str(percent))
+        if self.sent < len(self.image):
+            self.next_block()
+
+    def service_failed(self, error):
+        logging.debug(f"Golfsensor: Dienst meldet {error}")
+        self.lost("Ein Stück kam nicht an")
+
+    def end_update(self, state, text=""):
+        self.update_timer.stop()
+        self.image, self.block, self.resuming = None, None, False
+        self.update.emit(state, text)
+
+    @Slot()
     def close(self):
-        self.stop_event.set()
-        self.thread.join(3)
+        self.closed = True
+        self.stop_search()
+        self.retry_timer.stop()
+        self.update_timer.stop()
         self.drop()
-        self.listener.close()
+        if self.worker_thread:  # erst nach dem Aufräumen, sonst bliebe close() ungelesen liegen
+            self.worker_thread.quit()

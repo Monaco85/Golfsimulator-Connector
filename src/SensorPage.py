@@ -1,16 +1,17 @@
 """Seite „Sensor“: Golfsensor verbinden, am Garmin R10 anlernen und danach allein mit ihm spielen."""
+import sys
 from datetime import datetime
+from pathlib import Path
 from threading import Thread
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout,
-                               QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
+                               QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
-from src.golf_sensor import PORT, GolfSensorServer
+from src.golf_sensor import CLUBS, GolfSensor, firmware_time, read_firmware
 from src.sensor_model import MIN_SHOTS, TARGETS, SensorModel
 
 try:
@@ -22,19 +23,25 @@ GREEN, YELLOW = "#7FD49B", "#F0C062"
 SHOT_VALUES = ("club_speed", "speed", "vla", "hla")
 
 
+# Mitgelieferte Firmware: im fertigen Programm neben der EXE, sonst im Quellcode-Ordner
+FIRMWARE = (Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]) / \
+    "firmware" / "golfsensor.ino.bin"
+
+
+def included_firmware():
+    """Stand der mitgelieferten Firmware oder None."""
+    try:
+        return read_firmware(FIRMWARE.read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
 def ready_sound():
     if winsound:
         # Beep wartet, bis der Ton zu Ende ist
         Thread(target=winsound.Beep, args=(1050, 180), daemon=True).start()
     else:
         QApplication.beep()
-
-
-def pc_addresses():
-    up, loop = QNetworkInterface.InterfaceFlag.IsUp, QNetworkInterface.InterfaceFlag.IsLoopBack
-    return [entry.ip().toString() for card in QNetworkInterface.allInterfaces()
-            if card.flags() & up and not card.flags() & loop for entry in card.addressEntries()
-            if entry.ip().protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol and not entry.ip().isLinkLocal()]
 
 
 def to_ball_data(values, club):
@@ -52,12 +59,14 @@ class SensorPage(QWidget):
     simulator_shot = Signal(object)
     log = Signal(str)
 
-    def __init__(self, settings, path, port=PORT):
+    def __init__(self, settings, path):
         super().__init__()
-        self.settings, self.port, self.server = settings, port, None
+        self.settings, self.sensor = settings, None
         self.model = SensorModel(path)
-        self.club_data, self.address, self.filling = None, "", False
+        self.club_data, self.connected, self.filling = None, False, False
         self.sensor_ready, self.r10_ready, self.announced = False, False, False
+        self.firmware, self.new_firmware, self.update_text = None, None, ""  # Stand im Sensor, Stand der Datei, laufendes Update
+        self.restarting, self.included, self.offered = False, included_firmware(), False
 
         self.enabled = QCheckBox("Golfsensor verbinden")
         self.enabled.setChecked(settings.sensor_enabled)
@@ -76,10 +85,40 @@ class SensorPage(QWidget):
         row.addWidget(self.mode)
         row.addWidget(self.sound)
         row.addWidget(self.status, 1)
+        self.search = QPushButton("Neu suchen")
+        self.search.clicked.connect(lambda: self.sensor and self.sensor.search_wanted.emit())
+        row.addWidget(self.search)
         restart = QPushButton("Neu anlernen")
         restart.setToolTip("Nach einem Umbau des Sensors: alle bisherigen Schläge abwählen. Gelöscht wird nichts.")
         restart.clicked.connect(self.restart)
         row.addWidget(restart)
+
+        # Einstellungen liegen im Sensor. Was er meldet, wird angezeigt, Änderungen gehen als Befehl zu ihm
+        self.setup = QWidget()
+        setup = QHBoxLayout(self.setup)
+        setup.setContentsMargins(0, 0, 0, 0)
+        for text, tip, command in (
+                ("Kalibrieren 1: hängen", "Schläger am Griffende locker halten, der Kopf hängt frei nach unten.", "haltung1"),
+                ("Kalibrieren 2: aufstellen", "Wie beim Ansprechen: Sohle flach, Schlagfläche gerade zum Ziel.", "haltung2")):
+            button = QPushButton(text)
+            button.setToolTip(tip + " Nach dem Drücken bleiben 5 Sekunden.")
+            button.clicked.connect(lambda _=False, command=command: self.command(command))
+            setup.addWidget(button)
+        self.mounted = QComboBox()
+        self.mounted.addItem("Schläger wie im Simulator", "")
+        for club in CLUBS:
+            self.mounted.addItem(f"Sensor sitzt am {club}", club)
+        self.mounted.activated.connect(lambda _: self.command(f"fest {self.mounted.currentData()}".strip()))
+        self.left_handed = QCheckBox("Linkshänder")
+        self.left_handed.clicked.connect(lambda on: self.command("links" if on else "rechts"))
+        self.dry = QCheckBox("Schwünge ohne Ball zählen")
+        self.dry.clicked.connect(lambda on: self.command("trocken" if on else "ball"))
+        self.firmware_button = QPushButton("Firmware aktualisieren …")
+        self.firmware_button.clicked.connect(self.choose_firmware)
+        self.info = QLabel(wordWrap=True)
+        for widget in (self.mounted, self.left_handed, self.dry, self.firmware_button):
+            setup.addWidget(widget)
+        setup.addWidget(self.info, 1)
 
         left = QGroupBox("Wie weit liegt der Sensor neben dem R10?")
         left_layout = QVBoxLayout(left)
@@ -106,6 +145,7 @@ class SensorPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.addLayout(row)
+        layout.addWidget(self.setup)
         layout.addWidget(self.ready)
         layout.addWidget(self.last)
         layout.addLayout(body, 1)
@@ -137,48 +177,138 @@ class SensorPage(QWidget):
         self.start()
 
     def start(self):
-        error = ""
         if not self.settings.sensor_enabled:
-            self.close_server()
-        elif self.server is None:
-            try:
-                self.server = GolfSensorServer(self.port)
-            except OSError as problem:
-                error = f"Port {self.port} ist belegt oder gesperrt ({problem})"
-            else:
-                self.server.shot.connect(self.sensor_shot)
-                self.server.ready.connect(self.ready_changed)
-                self.server.state.connect(self.connection_changed)
-                self.server.club_selected(self.club_data)
-        self.show_status(error)
-
-    def close_server(self):
-        if self.server:
-            self.server.close()
-            self.server = None
-        self.address, self.sensor_ready = "", False
-
-    def connection_changed(self, connected, address):
-        if self.server is None:
-            return
-        self.address, self.sensor_ready = address if connected else "", False
-        self.log.emit(f"Verbunden mit {address}" if connected else "Verbindung getrennt")
-        self.show_status()
-
-    def show_status(self, error=""):
-        if error or self.server is None:
-            text, color = error or "Aus", YELLOW if error else SOFT
-        elif self.address:
-            text, color = f"Sensor verbunden ({self.address})", GREEN
+            self.close_sensor()
+            self.show_status("Aus")
+        elif self.sensor is None:
+            sensor = self.sensor = GolfSensor()
+            sensor.shot.connect(self.sensor_shot)
+            sensor.ready.connect(self.ready_changed)
+            sensor.info.connect(self.show_info)
+            sensor.state.connect(self.connection_changed)
+            sensor.update.connect(self.update_changed)
+            sensor.club_selected(self.club_data)
+            sensor.start_thread()
+            sensor.search_wanted.emit()
         else:
-            text = f"Wartet auf den Sensor. Dort eintragen: PC {' oder '.join(pc_addresses()) or '?'}, Port {self.server.port}"
-            color = YELLOW
+            self.show_ready()
+
+    def close_sensor(self):
+        if self.sensor:
+            self.sensor.shutdown()
+            self.sensor = None
+        self.connected = self.sensor_ready = False
+        self.new_firmware, self.update_text, self.restarting = None, "", False
+
+    def connection_changed(self, connected, text):
+        if self.sensor is None:
+            return
+        if connected != self.connected:
+            self.log.emit("Verbunden" if connected else "Verbindung getrennt")
+        self.connected, self.sensor_ready = connected, False
+        self.show_status("Sensor verbunden" if connected else text)
+
+    def show_status(self, text):
         self.status.setText(text)
-        self.status.setStyleSheet(f"color: {color}")
+        self.status.setStyleSheet(f"color: {GREEN if self.connected else YELLOW if self.sensor else SOFT}")
+        self.search.setVisible(self.sensor is not None and not self.connected)
+        self.setup.setVisible(self.connected)
+        self.setup.setEnabled(not self.update_text)
         self.show_ready()
 
+    def command(self, text):
+        if self.sensor:
+            self.sensor.command_wanted.emit(text)
+
+    def show_info(self, info):
+        if self.sensor is None:  # kam noch aus dem Bluetooth-Thread nach
+            return
+        self.info.setText(" · ".join(str(info[key]) for key in ("State", "Text") if info.get(key)))
+        self.mounted.setCurrentIndex(max(0, self.mounted.findData(info.get("Mounted"))))
+        self.left_handed.setChecked(info.get("Left") is True)
+        self.dry.setChecked(info.get("DrySwings") is True)
+        self.firmware = info.get("Version") or None
+        self.firmware_button.setEnabled(self.firmware is not None)
+        self.firmware_button.setText("Neue Firmware aufspielen …" if self.newer() else "Firmware aktualisieren …")
+        self.firmware_button.setStyleSheet(f"color: {YELLOW}" if self.newer() else "")
+        self.firmware_button.setToolTip(f"Im Sensor: Stand {self.firmware}" if self.firmware else
+                                        "Diese Firmware kann noch kein Funk-Update. Einmal die neue per USB aufspielen.")
+        if self.restarting and self.firmware:  # erste Meldung nach dem Neustart
+            worked = self.firmware == self.new_firmware
+            self.end_update(f"Neue Firmware läuft, Stand {self.firmware}" if worked else
+                            f"Die neue Firmware startete nicht richtig. Der Sensor ist zurück auf Stand {self.firmware}")
+        elif self.newer() and not self.offered and not self.update_text:  # einmal je Programmstart ins Protokoll
+            self.offered = True
+            self.report("Für den Golfsensor liegt eine neue Firmware bei: Knopf „Neue Firmware aufspielen …“")
+
+    # ------------------------------------------------------------------ Firmware-Update
+
+    def newer(self):
+        """Ist die mitgelieferte Firmware neuer als die im Sensor?"""
+        included, running = firmware_time(self.included), firmware_time(self.firmware)
+        return bool(included and running and included > running)
+
+    def choose_firmware(self):
+        if self.included:
+            box = QMessageBox(self)
+            box.setWindowTitle("Golfsensor")
+            when = firmware_time(self.included)
+            box.setText("Eine neue Firmware für den Golfsensor liegt bei." if self.newer() else
+                        "Der Sensor hat schon die mitgelieferte Firmware oder eine neuere.")
+            running = firmware_time(self.firmware)
+            box.setInformativeText(f"Im Sensor: {running:%d.%m.%Y %H:%M}\nMitgeliefert: {when:%d.%m.%Y %H:%M}\n\n"
+                                   "Das Aufspielen dauert 2 bis 4 Minuten. Der Sensor bleibt dabei eingeschaltet und in der Nähe. "
+                                   "Kalibrierung und Einstellungen bleiben." if running and when else "")
+            install = box.addButton("Aufspielen" if self.newer() else "Trotzdem aufspielen", QMessageBox.ButtonRole.AcceptRole)
+            other = box.addButton("Andere Datei …", QMessageBox.ButtonRole.ActionRole)
+            cancel = box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(install if self.newer() else cancel)
+            box.exec()
+            if box.clickedButton() is install:
+                self.update_firmware(FIRMWARE)
+            if box.clickedButton() is not other:
+                return
+        path, _ = QFileDialog.getOpenFileName(self, "Firmware für den Golfsensor", "", "Golfsensor-Firmware (*.ino.bin)")
+        if path:
+            self.update_firmware(path)
+
+    def update_firmware(self, path):
+        if self.sensor is None or not self.firmware or self.update_text:
+            return
+        try:
+            image = Path(path).read_bytes()
+            self.new_firmware = read_firmware(image)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Golfsensor", str(error))
+            return
+        self.show_update("Update beginnt")
+        self.sensor.update_wanted.emit(image)
+
+    def update_changed(self, state, text):
+        if self.sensor is None:
+            return
+        if state == "läuft":
+            self.show_update(f"Update {text} % – Sensor in der Nähe und eingeschaltet lassen")
+        elif state == "wartet":
+            self.show_update(f"Funk bei {text} % unterbrochen – geht gleich weiter, Schläger näher an den PC")
+        elif state == "neustart":
+            self.restarting = True
+            self.show_update("Sensor startet neu – Connector bis zu 5 Minuten offen lassen")
+        else:
+            self.end_update(f"Update abgebrochen: {text}. Die bisherige Firmware bleibt im Sensor")
+
+    def show_update(self, text):
+        self.update_text = text
+        self.setup.setEnabled(not text)
+        self.show_ready()
+
+    def end_update(self, text):
+        self.new_firmware, self.restarting = None, False
+        self.show_update("")
+        self.report(text)
+
     def ready_changed(self, ready):
-        self.sensor_ready = ready and self.server is not None
+        self.sensor_ready = ready and self.sensor is not None
         self.show_ready()
 
     def r10_state(self, state):
@@ -187,9 +317,11 @@ class SensorPage(QWidget):
 
     def show_ready(self):
         """Zeigt groß an, ob geschlagen werden kann. Der Ton kommt einmal je Ansprechen."""
-        self.ready.setVisible(bool(self.address))
+        self.ready.setVisible(self.connected or bool(self.update_text))
         ready = False
-        if self.club == "PT":
+        if self.update_text:
+            text, self.announced = self.update_text, False
+        elif self.club == "PT":
             text = "Putter: Die Kamera zählt"
         elif not self.sensor_ready:
             text, self.announced = "Ball ansprechen und ruhig halten", False
@@ -206,8 +338,8 @@ class SensorPage(QWidget):
 
     def club_selected(self, club_data):
         self.club_data = club_data
-        if self.server:
-            self.server.club_selected(club_data)
+        if self.sensor:
+            self.sensor.club_wanted.emit(club_data)
         self.show_ready()
 
     @property
@@ -216,12 +348,12 @@ class SensorPage(QWidget):
 
     def plays(self):
         """Der Sensor liefert die Schläge für den Simulator, der R10 dient nur noch als Vergleich."""
-        return self.server is not None and self.settings.sensor_mode == "spielen"
+        return self.sensor is not None and self.settings.sensor_mode == "spielen"
 
     # ------------------------------------------------------------------ Schläge
 
     def sensor_shot(self, sensor):
-        if self.club == "PT":
+        if self.sensor is None or self.club == "PT":
             return
         club = sensor.get("club") or self.club
         self.model.sensor_shot(sensor, club)
@@ -237,7 +369,7 @@ class SensorPage(QWidget):
         self.report(text)
 
     def r10_shot(self, ball_data):
-        if self.server is None or self.club == "PT":
+        if self.sensor is None or self.club == "PT":
             return
         shot, message = self.model.r10_shot(vars(ball_data), ball_data.club or self.club)
         self.report(message if shot is None or shot["hinweis"] else
