@@ -389,6 +389,15 @@ class WindowTest(unittest.TestCase):
                 beat(False, first)
                 self.assertEqual(page.info.text(), "Ball ansprechen · Schlagfläche gerade")
                 self.assertEqual((page.mounted.currentData(), page.left_handed.isChecked(), page.dry.isChecked()), ("I7", True, False))
+                # Luftbälle gehen erst mit einer Firmware, die das meldet
+                self.assertFalse(page.air.isEnabled())
+                status = {"State": "Ball ansprechen", "Club": "I7", "Mounted": "I7", "Left": True, "DrySwings": False}
+                for on in (True, False):
+                    first.say({"ShotDataOptions": {"IsHeartBeat": True, "LaunchMonitorIsReady": False}, "Sensor": {**status, "AirBalls": on}}, 50)
+                    self.assertEqual((page.air.isEnabled(), page.air.isChecked(), page.dry.isChecked(), "Luftball" in page.ready.text()), (True, on, False, on))
+                page.air.click()
+                page.air.click()
+                self.assertEqual([m["Golf"] for m in first.service.messages()], ["luft", "ball"])
                 page.left_handed.click()
                 page.dry.click()
                 page.command("haltung1")

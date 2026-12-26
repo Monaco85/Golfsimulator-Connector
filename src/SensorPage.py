@@ -113,10 +113,13 @@ class SensorPage(QWidget):
         self.left_handed.clicked.connect(lambda on: self.command("links" if on else "rechts"))
         self.dry = QCheckBox("Schwünge ohne Ball zählen")
         self.dry.clicked.connect(lambda on: self.command("trocken" if on else "ball"))
+        self.dry.setToolTip("Zum Ausprobieren: Jeder Schwung zählt, auch ein Probeschwung.")
+        self.air = QCheckBox("Mit Luftbällen spielen")
+        self.air.clicked.connect(lambda on: self.command("luft" if on else "ball"))
         self.firmware_button = QPushButton("Firmware aktualisieren …")
         self.firmware_button.clicked.connect(self.choose_firmware)
         self.info = QLabel(wordWrap=True)
-        for widget in (self.mounted, self.left_handed, self.dry, self.firmware_button):
+        for widget in (self.mounted, self.left_handed, self.air, self.dry, self.firmware_button):
             setup.addWidget(widget)
         setup.addWidget(self.info, 1)
 
@@ -227,6 +230,12 @@ class SensorPage(QWidget):
         self.mounted.setCurrentIndex(max(0, self.mounted.findData(info.get("Mounted"))))
         self.left_handed.setChecked(info.get("Left") is True)
         self.dry.setChecked(info.get("DrySwings") is True)
+        self.air.setChecked(info.get("AirBalls") is True)
+        self.air.setEnabled("AirBalls" in info)
+        self.air.setToolTip("Zählt auch ohne spürbaren Treffer. Erst 1,5 Sekunden ruhig ansprechen, bis „Bereit“ kommt. "
+                            "Probeschwünge ohne diese Pause zählen nicht." if "AirBalls" in info else
+                            "Dafür braucht der Sensor die neue Firmware.")
+        self.show_ready()
         self.firmware = info.get("Version") or None
         self.firmware_button.setEnabled(self.firmware is not None)
         self.firmware_button.setText("Neue Firmware aufspielen …" if self.newer() else "Firmware aktualisieren …")
@@ -325,6 +334,8 @@ class SensorPage(QWidget):
             text = "Putter: Die Kamera zählt"
         elif not self.sensor_ready:
             text, self.announced = "Ball ansprechen und ruhig halten", False
+            if self.air.isChecked():
+                text = "Luftball ansprechen und 1,5 Sekunden ruhig halten"
         elif not self.plays() and not self.r10_ready:
             text = "Kurz warten: Der R10 ist noch nicht messbereit"
         else:
