@@ -62,4 +62,9 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 ## 26. Dezember 2026
 
 - Der Golfsensor verbindet sich jetzt per **Bluetooth** statt über WLAN. Kalibrieren, Schläger, Linkshänder und „Schwünge ohne Ball zählen“ lassen sich auf der Seite **Sensor** einstellen. Bluetooth läuft getrennt vom Fenster, damit der Connector nicht einfriert.
+- Neuer Haken **Mit Luftbällen spielen** auf der Seite **Sensor**: Schläge zählen auch ohne spürbaren Treffer. „Bereit“ kommt dann erst nach 1,5 Sekunden Ruhe, damit Probeschwünge ohne diese Pause nicht zählen. Dafür braucht der Sensor die beiliegende Firmware.
 - Neuer Knopf **Firmware aktualisieren …** auf der Seite **Sensor**: spielt eine neue Firmware per Bluetooth auf den Golfsensor. Die aktuelle Firmware liegt bei, und ist sie neuer als die im Sensor, weist der Connector darauf hin. Reißt der Funk ab, geht es an derselben Stelle weiter. Startet sie nicht richtig, kehrt der Sensor von selbst zur bisherigen zurück.
+- Neuer **Starter**: Eine Verknüpfung auf dem Desktop holt bei jedem Start die neueste Fassung von GitHub und startet dann das Programm. Einrichten mit einer Zeile, siehe README. Ohne Internet startet die vorhandene Fassung.
+- Golfsensor und R10 dürfen einen Schlag jetzt in beliebiger Reihenfolge melden. Vorher ging er verloren, wenn der R10 schneller war.
+- War das Gyro des Golfsensors höchstens 5 ms am Anschlag, zählt der Schlag trotzdem zum Lernen. Der Stoß beim Treffer gilt nicht mehr als Anschlag. Die Dauer steht in der Meldung zum Schlag.
+- Der Golfsensor schickt nach jedem Schwung seine **Rohdaten** und meldet schnelle Schwünge, die nicht gezählt wurden, mit Grund. Die letzten 60 liegen in `appdata/sensor-rohdaten`. **Testdaten sichern** auf der Seite **Sensor** legt sie mit Schlagliste und Sensor-Protokoll als ZIP auf den Desktop.

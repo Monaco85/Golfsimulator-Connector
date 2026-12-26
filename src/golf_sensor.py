@@ -6,6 +6,7 @@ Der R10 läuft gleichzeitig weiter.
 Alles Bluetooth läuft in einem eigenen Thread: Qt wartet unter Windows beim Einlesen der Dienste ohne Zeitlimit auf
 das System. Im Hauptthread fror dabei das ganze Programm ein.
 """
+import base64
 import codecs
 import json
 import logging
@@ -20,6 +21,7 @@ from PySide6.QtBluetooth import (QBluetoothDeviceDiscoveryAgent, QBluetoothUuid,
 from PySide6.QtCore import QByteArray, QObject, QThread, QTimer, QUuid, Signal, Slot
 
 from src.phone_capture import club_code
+from src.sensor_raw import SAMPLE
 
 NAME = "Golfsensor"
 # Wie in golfsensor/funk.h
@@ -35,6 +37,8 @@ CHUNK = 20            # passt immer in ein Bluetooth-Paket
 UPLOAD_MS = 20000     # so lange darf beim Firmware-Update nichts vorangehen
 ANSWER_MS = 6000      # so lange darf der Sensor auf den Update-Befehl nicht antworten
 UPLOAD_TRIES = 8      # so oft hintereinander darf der Funk beim Firmware-Update abreißen, ohne dass es weitergeht
+RAW_MS, RAW_TRIES = 2000, 5  # so lange und so oft wird auf ein Stück Rohdaten gewartet
+MAX_RAW = 5000        # Proben je Schwung
 CLOSE_MS = 2000       # so lange wartet das Programm beim Ausschalten auf den Bluetooth-Thread
 STUCK = []            # hängende Threads: Qt bricht das Programm ab, wenn ein laufender QThread gelöscht wird
 
@@ -66,6 +70,7 @@ def read_shot(message):
         shot[key] = round(shot[key] / factor, 2)
     shot["club"] = club_code(extra.get("Club"))
     shot["saturated"], shot["no_ball"] = extra.get("Saturated") is True, extra.get("NoBall") is True
+    shot["saturated_ms"] = number(extra, "SaturatedMs")  # None: ältere Firmware
     return shot
 
 
@@ -124,6 +129,8 @@ class GolfSensor(QObject):
     ready = Signal(bool)       # Schläger steht ruhig in der Ansprechposition
     info = Signal(dict)        # Zustand und Einstellungen des Sensors
     update = Signal(str, str)  # Firmware-Update: läuft (Prozent), wartet, neustart, fehler (Grund)
+    missed = Signal(str)       # schneller Schwung, der nicht gezählt wurde, mit Grund
+    raw = Signal(dict)         # Rohdaten eines Schwungs
     search_wanted, command_wanted, club_wanted, close_wanted = Signal(), Signal(str), Signal(object), Signal()
     update_wanted = Signal(object)  # Inhalt der Firmware-Datei
 
@@ -134,6 +141,7 @@ class GolfSensor(QObject):
         self.image, self.block, self.sent, self.percent = None, None, 0, -1  # laufendes Firmware-Update
         self.version, self.before, self.running, self.tries, self.resuming = "", "", "", 0, False
         self.waiting = deque()     # Stücke, die noch raus müssen. Das erste ist unterwegs und noch nicht bestätigt
+        self.swing, self.raw_tries = None, 0  # Schwung, dessen Rohdaten gerade geholt werden
         self.search_wanted.connect(self.search)
         self.command_wanted.connect(self.command)
         self.club_wanted.connect(self.club_selected)
@@ -166,11 +174,12 @@ class GolfSensor(QObject):
         self.agent.deviceDiscovered.connect(self.found)
         self.agent.errorOccurred.connect(self.search_failed)
         self.agent.finished.connect(self.search_round_finished)
-        self.search_timer, self.connect_timer, self.retry_timer, self.update_timer = (
-            QTimer(self, singleShot=True) for _ in range(4))
+        self.search_timer, self.connect_timer, self.retry_timer, self.update_timer, self.raw_timer = (
+            QTimer(self, singleShot=True) for _ in range(5))
         self.search_timer.timeout.connect(self.not_found)
         self.connect_timer.timeout.connect(lambda: self.lost("Zeit abgelaufen"))
         self.retry_timer.timeout.connect(self.connect_device)
+        self.raw_timer.timeout.connect(self.raw_missing)
         self.update_timer.timeout.connect(lambda: self.lost("Der Sensor antwortet nicht mehr"))
 
     # ------------------------------------------------------------------ Suchen
@@ -284,6 +293,8 @@ class GolfSensor(QObject):
     def drop(self):
         controller, self.controller, self.service, self.connected = self.controller, None, None, False
         self.connect_timer.stop()
+        self.raw_timer.stop()
+        self.swing = None
         if controller:
             controller.disconnectFromDevice()
             controller.deleteLater()
@@ -297,6 +308,8 @@ class GolfSensor(QObject):
         for message in messages:
             if isinstance(message.get("Update"), dict):
                 self.update_message(message["Update"])
+            elif isinstance(message.get("Raw"), dict):
+                self.raw_message(message["Raw"])
             elif (ready := read_ready(message)) is not None:
                 if isinstance(message.get("Sensor"), dict):
                     self.running = message["Sensor"].get("Version")
@@ -345,6 +358,50 @@ class GolfSensor(QObject):
         if club_data:
             player = club_data["Player"]
             self.send({"Code": 201, "Player": {"Handed": player.get("Handed", "RH"), "Club": player["Club"]}})
+
+    # ------------------------------------------------------------------ Rohdaten, Gegenstück zu pflegeRoh in golfsensor.ino
+
+    def raw_message(self, message):
+        """Der Sensor kündigt einen Schwung an, danach wird Stück für Stück geholt. Schläge haben so immer Vorrang."""
+        swing, data = self.swing, message.get("Data")
+        if data is None:
+            count, acc, gyro = message.get("Count"), number(message, "Acc"), number(message, "Gyro")
+            if message.get("Kind") == "ohne":
+                self.missed.emit(str(message.get("Text") or "Grund unbekannt"))
+            if type(message.get("Id")) is int and type(count) is int and 0 < count <= MAX_RAW and acc and gyro:
+                self.swing = {"id": message["Id"], "count": count, "kind": message.get("Kind"), "acc": acc, "gyro": gyro, "data": b""}
+                self.raw_tries = 0
+                self.request_raw()
+            return
+        if swing is None or message.get("Id") != swing["id"] or message.get("Start") != len(swing["data"]) // SAMPLE:
+            return
+        try:
+            part = base64.b64decode(data, validate=True)
+        except (TypeError, ValueError):
+            return
+        if not part or len(part) % SAMPLE:
+            return
+        swing["data"] += part
+        self.raw_tries = 0
+        if len(swing["data"]) < swing["count"] * SAMPLE:
+            self.request_raw()
+        else:
+            self.raw_timer.stop()
+            self.swing = None
+            self.raw.emit(swing)
+
+    def request_raw(self):
+        self.raw_timer.start(RAW_MS)
+        self.command(f"roh {self.swing['id']} {len(self.swing['data']) // SAMPLE}")
+
+    def raw_missing(self):
+        """Ein Funkpaket ging verloren: Den Rest der halben Nachricht wegwerfen und das Stück noch einmal holen."""
+        self.buffer = ""
+        self.raw_tries += 1
+        if self.swing and self.raw_tries <= RAW_TRIES:
+            self.request_raw()
+        else:
+            self.swing = None
 
     # ------------------------------------------------------------------ Firmware-Update, Gegenstück zu golfsensor/update.h
 

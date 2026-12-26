@@ -1,12 +1,16 @@
 """Golfsensor: Empfang, Zuordnung zum R10, Anlernen und Spielen."""
+import base64
 import json
 import logging
 import os
+import struct
 import tempfile
 import threading
 import time
 import unittest
+import zipfile
 import zlib
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +23,8 @@ from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
 from src import golf_sensor
 from src.golf_sensor import SERVICE, GolfSensor, firmware_time, read_firmware, read_shot, split_messages
-from src.sensor_model import MATCH_SECONDS, MIN_SHOTS, SensorModel
+from src.sensor_model import EARLY_SECONDS, MATCH_SECONDS, MIN_SHOTS, SensorModel
+from src.sensor_raw import FOLDER, KEEP, pack, save_raw
 
 # So schickt die Firmware einen Schlag (golfsensor/test/test_kern.cpp)
 MESSAGE = json.loads(
@@ -214,7 +219,8 @@ class SensorModelTest(unittest.TestCase):
         model, rng = self.model(), np.random.default_rng(5)
         sensor, r10 = swing(rng)
         self.assertIsNone(model.r10_shot(r10, "I7")[0])
-        model.sensor_shot(sensor, "I7")
+        self.now += EARLY_SECONDS + 1
+        self.assertIsNone(model.sensor_shot(sensor, "I7"))
         self.now += MATCH_SECONDS + 1
         self.assertIsNone(model.r10_shot(r10, "I7")[0])
         # Probeschwung davor: Der letzte Sensorschlag zählt, und nur einmal
@@ -223,6 +229,16 @@ class SensorModelTest(unittest.TestCase):
         model.sensor_shot(sensor, "I7")
         self.assertEqual(model.r10_shot(r10, "I7")[0]["sensor"], sensor)
         self.assertIsNone(model.r10_shot(r10, "I7")[0])
+        # Der R10 war schneller als der Sensor. Auch das zählt nur einmal
+        self.now += 0.5
+        shot, message = model.sensor_shot({**sensor, "speed": 91.0}, "I7")
+        self.assertEqual((shot["sensor"]["speed"], shot["r10"]["speed"], shot["verzug"], message), (91.0, r10["speed"], -0.5, "gelernt"))
+        self.assertEqual(model.shots[-1], shot)
+        self.assertIsNone(model.waiting)
+        self.assertIsNone(model.sensor_shot(sensor, "I7"))
+        self.now += MATCH_SECONDS + 1
+        self.assertIsNone(model.r10_shot(r10, "I7")[0])
+        self.now += EARLY_SECONDS + 1
         for changes, note in (({"saturated": True}, "Gyro am Anschlag"), ({"no_ball": True}, "ohne Ball"),
                               ({"club_speed": 20.0}, "passt nicht zusammen")):
             model.sensor_shot({**sensor, **changes}, "I7")
@@ -244,6 +260,28 @@ class MessageTest(unittest.TestCase):
                        {**MESSAGE, "ClubData": {"Speed": "x"}}):
             self.assertIsNone(read_shot(broken))
         self.assertEqual(split_messages('x{"a":1}{"b":{"c":2}}{"d'), ([{"a": 1}, {"b": {"c": 2}}], '{"d'))
+
+
+class RawTest(unittest.TestCase):
+    def test_keeps_the_newest_swings_and_packs_only_sensor_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            data = struct.pack("<H6h", 0, 2048, 0, -2048, 100, 0, -32768) + struct.pack("<H6h", 1003, 0, 0, 0, 0, 0, 32767)
+            raw = {"kind": "schlag", "acc": 1 / 2048, "gyro": 2000 / 32768, "data": data}
+            (home / FOLDER).mkdir()
+            (home / FOLDER / "eigene.csv").write_text("bleibt")
+            paths = [save_raw(home / FOLDER, raw, datetime(2026, 12, 26, 14) + timedelta(seconds=i)) for i in range(KEEP + 3)]
+            self.assertEqual(paths[-1].read_text().splitlines()[1:], ["0,1.000,0.000,-1.000,6.1,0.0,-2000.0", "1003,0.000,0.000,0.000,0.0,0.0,1999.9"])
+            self.assertEqual([p.exists() for p in paths], [False] * 3 + [True] * KEEP)
+            self.assertTrue((home / FOLDER / "eigene.csv").exists())
+            (home / "sensor-schlaege.json").write_text("{}")
+            (home / "settings.json").write_text("geheim")
+            (home / "logs").mkdir()
+            (home / "logs" / "x.log").write_text("INFO Golfsensor: Verbunden\nINFO Schluessel geheim\n")
+            self.assertEqual(pack(home / "sensor-schlaege.json", home / "x.zip"), KEEP)
+            with zipfile.ZipFile(home / "x.zip") as archive:
+                self.assertEqual({n for n in archive.namelist() if "/" not in n}, {"sensor-schlaege.json", "golfsensor.log"})
+                self.assertEqual(archive.read("golfsensor.log"), b"INFO Golfsensor: Verbunden")
 
 
 class FirmwareTest(unittest.TestCase):
@@ -353,7 +391,7 @@ class WindowTest(unittest.TestCase):
             FakeController.made.clear()
             FakeController.reachable = True
             fakes = (patch("src.golf_sensor.QBluetoothDeviceDiscoveryAgent", FakeAgentFactory),
-                     patch("src.golf_sensor.QLowEnergyController", FakeController), patch("src.golf_sensor.RETRY_MS", 20),
+                     patch("src.golf_sensor.QLowEnergyController", FakeController), patch("src.golf_sensor.RETRY_MS", 20), patch("src.golf_sensor.RAW_MS", 100),
                      # Hier zählt der Ablauf: ohne eigenen Thread kommt jede Nachricht sofort an
                      patch.object(GolfSensor, "start_thread", GolfSensor.setup))
             for fake in fakes:
@@ -389,6 +427,15 @@ class WindowTest(unittest.TestCase):
                 beat(False, first)
                 self.assertEqual(page.info.text(), "Ball ansprechen · Schlagfläche gerade")
                 self.assertEqual((page.mounted.currentData(), page.left_handed.isChecked(), page.dry.isChecked()), ("I7", True, False))
+                # Luftbälle gehen erst mit einer Firmware, die das meldet
+                self.assertFalse(page.air.isEnabled())
+                status = {"State": "Ball ansprechen", "Club": "I7", "Mounted": "I7", "Left": True, "DrySwings": False}
+                for on in (True, False):
+                    first.say({"ShotDataOptions": {"IsHeartBeat": True, "LaunchMonitorIsReady": False}, "Sensor": {**status, "AirBalls": on}}, 50)
+                    self.assertEqual((page.air.isEnabled(), page.air.isChecked(), page.dry.isChecked(), "Luftball" in page.ready.text()), (True, on, False, on))
+                page.air.click()
+                page.air.click()
+                self.assertEqual([m["Golf"] for m in first.service.messages()], ["luft", "ball"])
                 page.left_handed.click()
                 page.dry.click()
                 page.command("haltung1")
@@ -438,6 +485,30 @@ class WindowTest(unittest.TestCase):
                 self.assertEqual((ball["Speed"], ball["VLA"], club["Speed"], club["AngleOfAttack"]), (93.8, 24.8, 73.5, -0.2))
                 self.assertGreater(ball["Backspin"], 6000)
                 self.assertEqual(len(page.model.shots), 2)
+
+                # Rohdaten: Stück für Stück geholt. Ein verlorenes Paket wird wiederholt, ein Schlag dazwischen kommt trotzdem an
+                samples = [struct.pack("<H6h", 1000, i, 0, 0, 0, 0, -i) for i in range(100)]
+                part = lambda start, end: {"Raw": {"Id": 7, "Start": start, "Data": base64.b64encode(b"".join(samples[start:end])).decode()}}
+                second.service.messages()
+                second.say({"Raw": {"Id": 7, "Count": 100, "Kind": "ohne", "Text": "Kein Treffer erkannt", "Acc": 0.5, "Gyro": 0.5}})
+                self.assertIn("nicht gezählt: Kein Treffer erkannt", page.last.text())
+                self.assertEqual(second.service.messages(), [{"Golf": "roh 7 0"}])
+                second.say(part(0, 72))
+                self.assertEqual(second.service.messages(), [{"Golf": "roh 7 72"}])
+                second.say(json.dumps(part(72, 100)).encode()[:200])  # der Rest geht verloren
+                self.pump(lambda: second.service.received)
+                self.assertEqual(second.service.messages(), [{"Golf": "roh 7 72"}])
+                shots = len(sent)
+                second.say(MESSAGE)
+                self.assertEqual(len(sent), shots + 1)
+                second.say(part(0, 72))  # doppelt
+                second.say(part(72, 100))
+                self.assertEqual(second.service.messages(), [])
+                saved = list((page.path.parent / FOLDER).glob("*_ohne.csv"))
+                self.assertEqual([len(p.read_text().splitlines()) for p in saved], [101])
+                self.assertTrue(saved[0].read_text().endswith("100000,49.500,0.000,0.000,0.0,0.0,-49.5\n"))
+                del sent[shots:]
+                page.model.waiting = None
 
                 # Firmware-Update: ohne Versionsangabe gesperrt, sonst Stück für Stück und erst nach „start“
                 hello = lambda link, version: link.say({"ShotDataOptions": {"IsHeartBeat": True}, "Sensor": {"State": "Bereit", **version}})

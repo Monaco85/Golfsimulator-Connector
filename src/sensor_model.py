@@ -17,6 +17,7 @@ from src.shot_model import LOFTS, leave_one_out, number, solve
 MIN_SHOTS = 10       # so viele Schläge braucht ein Wert, bevor er korrigiert wird
 MAX_SHOTS = 300      # gelernt wird aus den neuesten
 MATCH_SECONDS = 12   # so lange darf der R10 nach dem Sensor brauchen
+EARLY_SECONDS = 3    # so viel früher darf er sich melden
 ALPHA = 3.0
 # Zielwert -> (Name, Einheit, Kennzahlen des Sensors)
 TARGETS = {
@@ -44,25 +45,36 @@ class SensorModel:
         self.path, self.clock = Path(path), clock
         self.shots = [s for s in read_json(self.path, {}).get("schlaege", [])
                       if isinstance(s, dict) and isinstance(s.get("sensor"), dict) and isinstance(s.get("r10"), dict)]
-        self.waiting = None
+        self.waiting = self.early = None
         self.targets = {}
         self.train()
 
     def sensor_shot(self, sensor, club):
-        """Merkt den Sensorschlag, bis der R10 seine Werte liefert. Ein neuer ersetzt einen alten ohne R10-Werte."""
+        """Merkt den Sensorschlag, bis der R10 seine Werte liefert. Ein neuer ersetzt einen alten ohne R10-Werte.
+
+        War der R10 schneller, passt beides gleich zusammen: Rückgabe wie r10_shot, sonst None."""
+        early, self.early = self.early, None
+        if early and self.clock() - early[0] <= EARLY_SECONDS:
+            return self.pair(sensor, club, early[1], early[2], early[0] - self.clock())
         self.waiting = (self.clock(), dict(sensor), club)
+        return None
 
     def r10_shot(self, r10, club):
         """Ordnet R10-Werte dem Sensorschlag zu. Rückgabe: (Schlag oder None, Meldung)."""
         waiting, self.waiting = self.waiting, None
         if waiting is None or self.clock() - waiting[0] > MATCH_SECONDS:
-            return None, "R10-Schlag ohne passenden Sensorschlag"
+            self.early = (self.clock(), dict(r10), club)
+            return None, "R10-Schlag, der Sensor hat noch nichts gemeldet"
         at, sensor, sensor_club = waiting
+        self.early = None
+        return self.pair(sensor, sensor_club, r10, club, self.clock() - at)
+
+    def pair(self, sensor, sensor_club, r10, club, delay):
         r10 = {key: number(r10.get(key)) for key in TARGETS}
         if not r10["club_speed"]:
             r10.update(dict.fromkeys(CLUB_VALUES))
         shot = {"id": uuid4().hex, "zeit": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "schlaeger": sensor_club or club, "verzug": round(self.clock() - at, 2), "sensor": sensor, "r10": r10,
+                "schlaeger": sensor_club or club, "verzug": round(delay, 2), "sensor": dict(sensor), "r10": r10,
                 "lernen": True, "hinweis": ""}
         measured, truth = ("club_speed", r10["club_speed"]) if r10["club_speed"] else ("speed", r10["speed"])
         if sensor.get("saturated"):

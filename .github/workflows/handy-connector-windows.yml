@@ -61,7 +61,7 @@ jobs:
           if (-not (Test-Path -LiteralPath "$folder/TheClubconnector.exe" -PathType Leaf)) {
             throw 'Die Connector-EXE fehlt.'
           }
-          Copy-Item -Path '*.traineddata', 'LICENSE', 'README.md', 'HINWEISE.md', 'AENDERUNGEN.md', 'Handy-Aufnahme.md' -Destination $folder
+          Copy-Item -Path '*.traineddata', 'LICENSE', 'README.md', 'HINWEISE.md', 'AENDERUNGEN.md', 'Handy-Aufnahme.md', 'starter/Starter.ps1' -Destination $folder
           Copy-Item -Path 'firmware' -Destination $folder -Recurse
           if (-not (Test-Path -LiteralPath "$folder/firmware/golfsensor.ino.bin" -PathType Leaf)) {
             throw 'Die Firmware für den Golfsensor fehlt.'

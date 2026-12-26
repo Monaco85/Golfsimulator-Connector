@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Thread
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QStandardPaths, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -13,6 +13,7 @@ from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
 from src.golf_sensor import CLUBS, GolfSensor, firmware_time, read_firmware
 from src.sensor_model import MIN_SHOTS, TARGETS, SensorModel
+from src.sensor_raw import FOLDER, pack, save_raw
 
 try:
     import winsound
@@ -62,7 +63,7 @@ class SensorPage(QWidget):
     def __init__(self, settings, path):
         super().__init__()
         self.settings, self.sensor = settings, None
-        self.model = SensorModel(path)
+        self.model, self.path = SensorModel(path), Path(path)
         self.club_data, self.connected, self.filling = None, False, False
         self.sensor_ready, self.r10_ready, self.announced = False, False, False
         self.firmware, self.new_firmware, self.update_text = None, None, ""  # Stand im Sensor, Stand der Datei, laufendes Update
@@ -88,6 +89,10 @@ class SensorPage(QWidget):
         self.search = QPushButton("Neu suchen")
         self.search.clicked.connect(lambda: self.sensor and self.sensor.search_wanted.emit())
         row.addWidget(self.search)
+        export = QPushButton("Testdaten sichern")
+        export.setToolTip("Schläge, Rohdaten der letzten Schwünge und das Protokoll des Sensors als ZIP auf den Desktop legen.")
+        export.clicked.connect(self.export)
+        row.addWidget(export)
         restart = QPushButton("Neu anlernen")
         restart.setToolTip("Nach einem Umbau des Sensors: alle bisherigen Schläge abwählen. Gelöscht wird nichts.")
         restart.clicked.connect(self.restart)
@@ -113,10 +118,13 @@ class SensorPage(QWidget):
         self.left_handed.clicked.connect(lambda on: self.command("links" if on else "rechts"))
         self.dry = QCheckBox("Schwünge ohne Ball zählen")
         self.dry.clicked.connect(lambda on: self.command("trocken" if on else "ball"))
+        self.dry.setToolTip("Zum Ausprobieren: Jeder Schwung zählt, auch ein Probeschwung.")
+        self.air = QCheckBox("Mit Luftbällen spielen")
+        self.air.clicked.connect(lambda on: self.command("luft" if on else "ball"))
         self.firmware_button = QPushButton("Firmware aktualisieren …")
         self.firmware_button.clicked.connect(self.choose_firmware)
         self.info = QLabel(wordWrap=True)
-        for widget in (self.mounted, self.left_handed, self.dry, self.firmware_button):
+        for widget in (self.mounted, self.left_handed, self.air, self.dry, self.firmware_button):
             setup.addWidget(widget)
         setup.addWidget(self.info, 1)
 
@@ -187,6 +195,8 @@ class SensorPage(QWidget):
             sensor.info.connect(self.show_info)
             sensor.state.connect(self.connection_changed)
             sensor.update.connect(self.update_changed)
+            sensor.missed.connect(self.swing_missed)
+            sensor.raw.connect(self.save_swing)
             sensor.club_selected(self.club_data)
             sensor.start_thread()
             sensor.search_wanted.emit()
@@ -227,6 +237,12 @@ class SensorPage(QWidget):
         self.mounted.setCurrentIndex(max(0, self.mounted.findData(info.get("Mounted"))))
         self.left_handed.setChecked(info.get("Left") is True)
         self.dry.setChecked(info.get("DrySwings") is True)
+        self.air.setChecked(info.get("AirBalls") is True)
+        self.air.setEnabled("AirBalls" in info)
+        self.air.setToolTip("Zählt auch ohne spürbaren Treffer. Erst 1,5 Sekunden ruhig ansprechen, bis „Bereit“ kommt. "
+                            "Probeschwünge ohne diese Pause zählen nicht." if "AirBalls" in info else
+                            "Dafür braucht der Sensor die neue Firmware.")
+        self.show_ready()
         self.firmware = info.get("Version") or None
         self.firmware_button.setEnabled(self.firmware is not None)
         self.firmware_button.setText("Neue Firmware aufspielen …" if self.newer() else "Firmware aktualisieren …")
@@ -325,6 +341,8 @@ class SensorPage(QWidget):
             text = "Putter: Die Kamera zählt"
         elif not self.sensor_ready:
             text, self.announced = "Ball ansprechen und ruhig halten", False
+            if self.air.isChecked():
+                text = "Luftball ansprechen und 1,5 Sekunden ruhig halten"
         elif not self.plays() and not self.r10_ready:
             text = "Kurz warten: Der R10 ist noch nicht messbereit"
         else:
@@ -356,25 +374,53 @@ class SensorPage(QWidget):
         if self.sensor is None or self.club == "PT":
             return
         club = sensor.get("club") or self.club
-        self.model.sensor_shot(sensor, club)
+        early = self.model.sensor_shot(sensor, club)
         values = self.model.correct(sensor, club)
         text = (f"Schläger {values['club_speed']:.0f} mph, Ball {values['speed']:.0f} mph, "
                 f"Abflug {values['vla']:.1f}°, Richtung {values['hla']:.1f}°")
         if sensor["saturated"]:
             text += " · Gyro am Anschlag, Werte unsicher"
+        if sensor.get("saturated_ms"):
+            text += f" · {sensor['saturated_ms']:.0f} ms am Anschlag"
+        if sensor["no_ball"]:
+            text += " · ohne Stoß erkannt"
         if self.plays():
             self.simulator_shot.emit(to_ball_data(values, self.club))
-        else:
+        elif not early:
             text += " · wartet auf den R10"
         self.report(text)
+        if early:
+            self.paired(*early)
 
     def r10_shot(self, ball_data):
         if self.sensor is None or self.club == "PT":
             return
-        shot, message = self.model.r10_shot(vars(ball_data), ball_data.club or self.club)
+        self.paired(*self.model.r10_shot(vars(ball_data), ball_data.club or self.club))
+
+    def paired(self, shot, message):
         self.report(message if shot is None or shot["hinweis"] else
                     f"R10-Werte zugeordnet, {sum(s['lernen'] for s in self.model.shots)} Schläge zum Lernen")
         self.refresh()
+
+    def swing_missed(self, reason):
+        if self.sensor is not None and not self.update_text:
+            self.report(f"Schwung nicht gezählt: {reason}")
+
+    def save_swing(self, raw):
+        try:
+            save_raw(self.path.parent / FOLDER, raw)
+        except OSError as error:
+            self.log.emit(f"Rohdaten nicht gespeichert: {error}")
+
+    def export(self):
+        desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+        target = Path(desktop) / f"Golfsensor-Testdaten-{datetime.now():%Y-%m-%d_%H-%M-%S}.zip"
+        try:
+            count = pack(self.path, target)
+        except OSError as error:
+            QMessageBox.warning(self, "Golfsensor", f"Die Testdaten ließen sich nicht sichern: {error}")
+            return
+        self.report(f"Testdaten liegen auf dem Desktop: {target.name} ({len(self.model.shots)} Schläge, {count} Rohdaten)")
 
     def report(self, text):
         self.last.setText(f"{datetime.now():%H:%M:%S}  {text}")
