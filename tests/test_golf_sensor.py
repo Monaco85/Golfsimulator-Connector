@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
 from src import golf_sensor
-from src.golf_sensor import SERVICE, GolfSensor, read_shot, split_messages
+from src.golf_sensor import SERVICE, GolfSensor, firmware_time, read_firmware, read_shot, split_messages
 from src.sensor_model import MATCH_SECONDS, MIN_SHOTS, SensorModel
 
 # So schickt die Firmware einen Schlag (golfsensor/test/test_kern.cpp)
@@ -28,6 +29,14 @@ MESSAGE = json.loads(
     '"HorizontalFaceImpact":0,"ClosureRate":595},"ShotDataOptions":{"ContainsBallData":true,"ContainsClubData":true,'
     '"LaunchMonitorIsReady":true,"LaunchMonitorBallDetected":true,"IsHeartBeat":false},"Sensor":{"Club":"I7",'
     '"Factor":1.000,"Saturated":false,"NoBall":false}}')
+
+
+def firmware(stand="Dec 26 2026 14:03:11", size=5000, chip=5):
+    """Datei mit dem Aufbau einer echten ESP32-C3-Firmware."""
+    head = bytearray(48)
+    head[0], head[12], head[32:36] = 0xE9, chip, b"\x32\x54\xcd\xab"
+    data = bytes(head) + b"GOLFSENSOR-UPDATE-1 " + stand.encode() + b"\0"
+    return data + bytes(i * 7 % 256 for i in range(size - len(data)))
 
 
 def swing(rng, saturated=False, no_ball=False):
@@ -78,7 +87,9 @@ class FakeCharacteristic:
 
 class FakeService(QObject):
     stateChanged, descriptorWritten = Signal(object), Signal(object, object)
-    characteristicChanged = Signal(object, object)
+    characteristicChanged, characteristicWritten = Signal(object, object), Signal(object, object)
+    errorOccurred = Signal(object)
+    limit = 20
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -94,9 +105,12 @@ class FakeService(QObject):
         assert bytes(value) == b"\x01\x00"
         self.descriptorWritten.emit(descriptor, value)
 
-    def writeCharacteristic(self, _, data):
-        assert len(data) <= 20
+    def writeCharacteristic(self, characteristic, data):
+        assert len(data) <= self.limit
         self.received += bytes(data)
+        # Dateiinhalt wird wie in echt erst später bestätigt, die kurzen Befehle der Einfachheit halber sofort
+        done = lambda: self.characteristicWritten.emit(characteristic, data)
+        QTimer.singleShot(0, self, done) if len(data) > 20 else done()
 
     def messages(self):
         messages, rest = split_messages(self.received.decode())
@@ -129,6 +143,9 @@ class FakeController(QObject):
         assert uuid == SERVICE
         self.service = FakeService(parent)
         return self.service
+
+    def mtu(self):
+        return 247
 
     def disconnectFromDevice(self):
         self.disconnected.emit()
@@ -227,6 +244,20 @@ class MessageTest(unittest.TestCase):
                        {**MESSAGE, "ClubData": {"Speed": "x"}}):
             self.assertIsNone(read_shot(broken))
         self.assertEqual(split_messages('x{"a":1}{"b":{"c":2}}{"d'), ([{"a": 1}, {"b": {"c": 2}}], '{"d'))
+
+
+class FirmwareTest(unittest.TestCase):
+    def test_only_accepts_firmware_that_can_be_replaced_again(self):
+        self.assertEqual(read_firmware(firmware()), "Dec 26 2026 14:03:11")
+        self.assertEqual(read_firmware(firmware("Jan  2 2027 09:03:11")), "Jan  2 2027 09:03:11")
+        for broken in (b"", b"PK" + bytes(100), firmware(chip=9), firmware(size=0x140001),
+                       firmware().replace(b"GOLFSENSOR-UPDATE-1", b"GOLFSENSOR-UPDATE-X"),
+                       b"\xe9" + bytes(40) + firmware()):  # „merged“ beginnt mit dem Startcode
+            self.assertRaises(ValueError, read_firmware, broken)
+        self.assertLess(firmware_time("Dec 26 2026 14:03:11"), firmware_time("Jan  2 2027 09:03:11"))
+        self.assertIsNone(firmware_time(None) or firmware_time("x"))
+        if path := os.environ.get("SENSOR_FIRMWARE"):  # echte Datei aus der Arduino IDE
+            print(read_firmware(Path(path).read_bytes()))
 
 
 class ThreadTest(unittest.TestCase):
@@ -407,6 +438,101 @@ class WindowTest(unittest.TestCase):
                 self.assertEqual((ball["Speed"], ball["VLA"], club["Speed"], club["AngleOfAttack"]), (93.8, 24.8, 73.5, -0.2))
                 self.assertGreater(ball["Backspin"], 6000)
                 self.assertEqual(len(page.model.shots), 2)
+
+                # Firmware-Update: ohne Versionsangabe gesperrt, sonst Stück für Stück und erst nach „start“
+                hello = lambda link, version: link.say({"ShotDataOptions": {"IsHeartBeat": True}, "Sensor": {"State": "Bereit", **version}})
+                answer = lambda link, state, text="": link.say({"Update": {"State": state, "Text": text}})
+                hello(second, {})
+                self.assertFalse(page.firmware_button.isEnabled())
+                old, new = {"Version": "Dec 26 2026 13:00:00"}, {"Version": "Dec 26 2026 14:03:11"}
+                hello(second, old)
+                self.assertTrue(page.firmware_button.isEnabled())
+                # Mitgelieferte Firmware: nur eine neuere wird angeboten, und das einmal
+                for stand, offer in ((None, False), (old["Version"], False), ("Nov 30 2026 23:00:00", False), (new["Version"], True)):
+                    page.included, page.offered = stand, False
+                    page.last.setText("")
+                    hello(second, old)
+                    self.assertEqual(("Neue" in page.firmware_button.text(), "liegt" in page.last.text()), (offer, offer))
+                page.last.setText("")
+                hello(second, old)
+                self.assertEqual(page.last.text(), "")
+                image, path = firmware(), Path(directory) / "golfsensor.ino.bin"
+                path.write_bytes(image)
+
+                def begin(link):
+                    link.service.messages()
+                    page.update_firmware(path)
+                    self.assertEqual(link.service.messages(), [{"Golf": f"update {len(image)} {zlib.crc32(image):08x}"}])
+                    self.assertFalse(page.setup.isEnabled())
+                    link.service.limit = 244
+                    page.club_selected(player)  # Schlägerwahl darf nicht in die Datei geraten
+                    self.app.processEvents()
+                    self.assertEqual(link.service.received, b"")
+                    answer(link, "start")
+
+                def reconnect(link, version):
+                    link.disconnected.emit()
+                    self.pump(lambda: page.connected and FakeController.made[-1] is not link)
+                    hello(FakeController.made[-1], version)
+                    self.assertTrue(page.setup.isEnabled() and not page.update_text)
+                    return FakeController.made[-1]
+
+                begin(second)
+                self.pump(lambda: len(second.service.received) == len(image))
+                self.assertEqual(second.service.received, image)
+                self.pump(lambda: "100 %" in page.ready.text())
+                answer(second, "fertig")
+                self.assertIn("startet neu", page.ready.text())
+                link = reconnect(second, new)
+                self.assertIn("Neue Firmware läuft", page.last.text())
+                # Der Sensor kommt mit der alten Firmware zurück, hier ohne dass „fertig“ noch ankam
+                begin(link)
+                self.pump(lambda: "100 %" in page.ready.text())
+                link = reconnect(link, old)
+                self.assertIn("zurück auf Stand Dec 26 2026 13:00:00", page.last.text())
+                # Funk reißt ab oder ein Stück scheitert: Es geht an der Stelle weiter, die der Sensor nennt
+                command = {"Golf": f"update {len(image)} {zlib.crc32(image):08x}"}
+                begin(link)
+                for fail, position in ((lambda: link.disconnected.emit(), 1000), (lambda: link.service.errorOccurred.emit("x"), 3000)):
+                    self.pump(lambda: 0 < len(link.service.received) < len(image))
+                    fail()
+                    self.assertIn("unterbrochen", page.ready.text())
+                    self.pump(lambda: page.connected and FakeController.made[-1] is not link)
+                    link = FakeController.made[-1]
+                    self.assertEqual(link.service.messages(), [{"Golf": "status"}, player])
+                    hello(link, old)
+                    self.assertTrue(page.update_text)
+                    self.assertEqual(link.service.messages(), [command])
+                    link.service.limit = 244
+                    answer(link, "start", str(position))
+                self.pump(lambda: "100 %" in page.ready.text())
+                self.assertEqual(link.service.received, image[3000:])
+                answer(link, "fertig")
+                link = reconnect(link, old)
+                # Die letzte Bestätigung ging verloren, der Sensor läuft schon mit der neuen Firmware
+                begin(link)
+                self.pump(lambda: 0 < len(link.service.received) < len(image))
+                link = reconnect(link, new)
+                self.assertIn("Neue Firmware läuft", page.last.text())
+                # Der Sensor lehnt ab, oder der Funk bleibt weg
+                begin(link)
+                answer(link, "fehler", "Datei beschädigt")
+                self.assertIn("Update abgebrochen: Datei beschädigt", page.last.text())
+                self.pump(lambda: page.connected and FakeController.made[-1] is not link)
+                link = FakeController.made[-1]
+                hello(link, old)
+                begin(link)
+                FakeController.reachable = False
+                link.disconnected.emit()
+                self.pump(lambda: not page.update_text)
+                self.assertIn("reißt immer wieder ab", page.last.text())
+                FakeController.reachable = True
+                self.pump(lambda: page.connected)
+                hello(FakeController.made[-1], old)
+                with patch("src.SensorPage.QMessageBox.warning") as warning:
+                    path.write_bytes(image[:100].replace(b"UPDATE", b"GARNIX"))
+                    page.update_firmware(path)
+                    self.assertTrue(warning.called and not page.update_text)
 
                 # Beim Putten zählt nur die Kamera
                 window.gspro_connection.club_selected.emit({"Code": 201, "Player": {"Club": "PT"}})

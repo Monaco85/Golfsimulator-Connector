@@ -10,6 +10,10 @@ import codecs
 import json
 import logging
 import math
+import re
+import zlib
+from collections import deque
+from datetime import datetime
 
 from PySide6.QtBluetooth import (QBluetoothDeviceDiscoveryAgent, QBluetoothUuid, QLowEnergyController,
                                  QLowEnergyService)
@@ -28,6 +32,9 @@ CONNECT_MS = 20000    # so lange darf der Verbindungsaufbau dauern
 RETRY_MS = 5000
 SETTLE_MS = 250        # Pause zwischen den Schritten, wie beim R10
 CHUNK = 20            # passt immer in ein Bluetooth-Paket
+UPLOAD_MS = 20000     # so lange darf beim Firmware-Update nichts vorangehen
+ANSWER_MS = 6000      # so lange darf der Sensor auf den Update-Befehl nicht antworten
+UPLOAD_TRIES = 8      # so oft hintereinander darf der Funk beim Firmware-Update abreißen, ohne dass es weitergeht
 CLOSE_MS = 2000       # so lange wartet das Programm beim Ausschalten auf den Bluetooth-Thread
 STUCK = []            # hängende Threads: Qt bricht das Programm ab, wenn ein laufender QThread gelöscht wird
 
@@ -68,6 +75,32 @@ def read_ready(message):
     return options.get("LaunchMonitorIsReady") is True if isinstance(options, dict) and options.get("IsHeartBeat") else None
 
 
+def read_firmware(data):
+    """Stand einer Firmware-Datei, z. B. „Dec 26 2026 14:03:11“. ValueError, wenn sie nicht auf den Sensor darf.
+
+    Der Sensor ist eingeklebt: Eine Firmware ohne Funk-Update ließe sich nicht mehr ersetzen."""
+    if len(data) < 48 or data[0] != 0xE9 or data[32:36] != b"\x32\x54\xcd\xab":
+        raise ValueError("Das ist keine Firmware-Datei. Richtig ist „golfsensor.ino.bin“, nicht „bootloader“ oder „merged“.")
+    if int.from_bytes(data[12:14], "little") != 5:
+        raise ValueError("Diese Firmware ist für einen anderen Chip, der Sensor hat einen ESP32-C3.")
+    if len(data) > 0x140000:
+        raise ValueError("Die Firmware ist zu groß für den Sensor.")
+    stand = re.search(rb"GOLFSENSOR-UPDATE-1 (\w{3} [ \d]\d \d{4} \d\d:\d\d:\d\d)", data)
+    if not stand:
+        raise ValueError("Das ist keine Golfsensor-Firmware mit Funk-Update. Danach wäre der Sensor nur noch per USB erreichbar.")
+    return stand[1].decode("ascii")
+
+
+def firmware_time(stand):
+    """„Dec 26 2026 14:03:11“ als Zeitpunkt zum Vergleichen, unabhängig von der Sprache des PCs. None: unlesbar."""
+    try:
+        month, day, year, clock = stand.split()
+        number = "JanFebMarAprMayJunJulAugSepOctNovDec".index(month) // 3 + 1
+        return datetime(int(year), number, int(day), *map(int, clock.split(":")))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def split_messages(text):
     """Vollständige JSON-Objekte und der unfertige Rest."""
     decoder, messages = json.JSONDecoder(), []
@@ -90,16 +123,22 @@ class GolfSensor(QObject):
     state = Signal(bool, str)  # verbunden, Meldung
     ready = Signal(bool)       # Schläger steht ruhig in der Ansprechposition
     info = Signal(dict)        # Zustand und Einstellungen des Sensors
+    update = Signal(str, str)  # Firmware-Update: läuft (Prozent), wartet, neustart, fehler (Grund)
     search_wanted, command_wanted, club_wanted, close_wanted = Signal(), Signal(str), Signal(object), Signal()
+    update_wanted = Signal(object)  # Inhalt der Firmware-Datei
 
     def __init__(self):
         super().__init__()
         self.player = self.device = self.controller = self.service = self.worker_thread = None
         self.connected = self.closed = False
+        self.image, self.block, self.sent, self.percent = None, None, 0, -1  # laufendes Firmware-Update
+        self.version, self.before, self.running, self.tries, self.resuming = "", "", "", 0, False
+        self.waiting = deque()     # Stücke, die noch raus müssen. Das erste ist unterwegs und noch nicht bestätigt
         self.search_wanted.connect(self.search)
         self.command_wanted.connect(self.command)
         self.club_wanted.connect(self.club_selected)
         self.close_wanted.connect(self.close)
+        self.update_wanted.connect(self.start_update)
 
     def start_thread(self):
         self.worker_thread = QThread()
@@ -127,10 +166,12 @@ class GolfSensor(QObject):
         self.agent.deviceDiscovered.connect(self.found)
         self.agent.errorOccurred.connect(self.search_failed)
         self.agent.finished.connect(self.search_round_finished)
-        self.search_timer, self.connect_timer, self.retry_timer = (QTimer(self, singleShot=True) for _ in range(3))
+        self.search_timer, self.connect_timer, self.retry_timer, self.update_timer = (
+            QTimer(self, singleShot=True) for _ in range(4))
         self.search_timer.timeout.connect(self.not_found)
         self.connect_timer.timeout.connect(lambda: self.lost("Zeit abgelaufen"))
         self.retry_timer.timeout.connect(self.connect_device)
+        self.update_timer.timeout.connect(lambda: self.lost("Der Sensor antwortet nicht mehr"))
 
     # ------------------------------------------------------------------ Suchen
 
@@ -194,6 +235,8 @@ class GolfSensor(QObject):
         service.stateChanged.connect(self.subscribe)
         service.descriptorWritten.connect(self.subscribed)
         service.characteristicChanged.connect(lambda _, data: self.receive(bytes(data)))
+        service.characteristicWritten.connect(lambda _, data: self.written(bytes(data)))
+        service.errorOccurred.connect(self.service_failed)
         QTimer.singleShot(SETTLE_MS, lambda: self.service is service and service.discoverDetails())
 
     def subscribe(self, state):
@@ -211,6 +254,7 @@ class GolfSensor(QObject):
             return
         self.connect_timer.stop()
         self.connected, self.buffer = True, ""
+        self.waiting.clear()
         # Umlaute können auf zwei Stücke verteilt ankommen
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.state.emit(True, NAME)
@@ -222,6 +266,16 @@ class GolfSensor(QObject):
         if self.controller is None:
             return
         logging.debug(f"Golfsensor: {reason}")
+        if self.image is not None:
+            self.tries += 1
+            if self.sent >= len(self.image):  # Sensor startet neu. Welche Firmware dann läuft, meldet er selbst
+                self.end_update("neustart")
+            elif self.tries > UPLOAD_TRIES:
+                self.end_update("fehler", "Die Funkverbindung reißt immer wieder ab")
+            else:
+                self.update_timer.stop()
+                self.block, self.resuming = None, True
+                self.update.emit("wartet", str(max(self.percent, 0)))
         self.drop()
         if not self.closed:
             self.state.emit(False, "Wartet auf den Sensor. Schläft er, den Schläger bewegen")
@@ -241,20 +295,45 @@ class GolfSensor(QObject):
         if len(self.buffer) > MAX_BUFFER:
             self.buffer = ""
         for message in messages:
-            if (ready := read_ready(message)) is not None:
+            if isinstance(message.get("Update"), dict):
+                self.update_message(message["Update"])
+            elif (ready := read_ready(message)) is not None:
                 if isinstance(message.get("Sensor"), dict):
+                    self.running = message["Sensor"].get("Version")
+                    if self.resuming:
+                        self.resume_update()
                     self.info.emit(message["Sensor"])
                 self.ready.emit(ready)
             elif shot := read_shot(message):
                 self.shot.emit(shot)
 
     def send(self, message):
-        if not self.connected:
-            return
-        characteristic = self.service.characteristic(TO_SENSOR)
+        if self.connected and (self.image is None or self.resuming):  # beim Update wäre es für den Sensor Dateiinhalt
+            self.write(message)
+
+    def write(self, message):
         data = json.dumps(message).encode("utf-8")
-        for start in range(0, len(data), CHUNK):
-            self.service.writeCharacteristic(characteristic, QByteArray(data[start:start + CHUNK]))
+        self.queue(*(data[start:start + CHUNK] for start in range(0, len(data), CHUNK)))
+
+    def queue(self, *parts):
+        """Immer nur ein Stück unterwegs, das nächste nach der Bestätigung: Windows hält sonst die Reihenfolge nicht sicher ein."""
+        idle = not self.waiting
+        self.waiting.extend(parts)
+        if idle:
+            self.write_first()
+
+    def write_first(self):
+        if self.waiting and self.service:
+            self.service.writeCharacteristic(self.service.characteristic(TO_SENSOR), QByteArray(self.waiting[0]))
+
+    def written(self, data):
+        if not self.waiting or data != self.waiting[0]:
+            return
+        self.waiting.popleft()
+        if self.waiting:
+            self.write_first()
+        elif self.image is not None and data == self.block:
+            self.block_written(data)
 
     @Slot(str)
     def command(self, text):
@@ -267,11 +346,78 @@ class GolfSensor(QObject):
             player = club_data["Player"]
             self.send({"Code": 201, "Player": {"Handed": player.get("Handed", "RH"), "Club": player["Club"]}})
 
+    # ------------------------------------------------------------------ Firmware-Update, Gegenstück zu golfsensor/update.h
+
+    @Slot(object)
+    def start_update(self, image):
+        if self.image is not None:
+            return
+        if not self.connected:
+            self.update.emit("fehler", "Der Sensor ist nicht verbunden")
+            return
+        self.image, self.block, self.sent, self.percent = image, None, 0, -1
+        self.version, self.before, self.tries, self.resuming = read_firmware(image), self.running, 0, False
+        self.request_update()
+
+    def request_update(self):
+        self.write({"Golf": f"update {len(self.image)} {zlib.crc32(self.image):08x}"})
+        self.update_timer.start(ANSWER_MS)
+
+    def resume_update(self):
+        """Wieder verbunden. Vielleicht kam doch alles an und der Sensor läuft schon mit der neuen Firmware."""
+        self.resuming = False
+        if self.running == self.version != self.before:
+            self.end_update("neustart")
+        else:
+            self.request_update()
+
+    def update_message(self, message):
+        if self.image is None:
+            return
+        state = message.get("State")
+        if state == "start":
+            text = str(message.get("Text") or "0")
+            self.sent = min(int(text), len(self.image)) if text.isdecimal() else 0
+            self.update_timer.start(UPLOAD_MS)
+            self.next_block()
+        elif state == "fertig":
+            self.end_update("neustart")
+        elif state == "fehler":
+            # Neu verbinden: Ein noch unterwegs befindliches Stück der Datei soll nicht als Befehl gelesen werden
+            self.end_update("fehler", str(message.get("Text") or "Der Sensor hat abgelehnt"))
+            self.lost("Update abgelehnt")
+
+    def next_block(self):
+        mtu = self.controller.mtu()
+        size = min(mtu, 247) - 3 if mtu > 23 else CHUNK
+        self.block = self.image[self.sent:self.sent + size]
+        self.queue(self.block)
+
+    def block_written(self, data):
+        self.sent, self.block = self.sent + len(data), None
+        self.update_timer.start(UPLOAD_MS)
+        percent = self.sent * 100 // len(self.image)
+        if percent != self.percent:
+            self.percent, self.tries = percent, 0
+            self.update.emit("läuft", str(percent))
+        if self.sent < len(self.image):
+            self.next_block()
+
+    def service_failed(self, error):
+        logging.debug(f"Golfsensor: Dienst meldet {error}")
+        self.lost("Ein Stück kam nicht an")
+
+    def end_update(self, state, text=""):
+        self.update_timer.stop()
+        self.image, self.block, self.resuming = None, None, False
+        self.update.emit(state, text)
+
     @Slot()
     def close(self):
         self.closed = True
         self.stop_search()
         self.retry_timer.stop()
+        self.update_timer.stop()
         self.drop()
         if self.worker_thread:  # erst nach dem Aufräumen, sonst bliebe close() ungelesen liegen
             self.worker_thread.quit()

@@ -1,15 +1,17 @@
 """Seite „Sensor“: Golfsensor verbinden, am Garmin R10 anlernen und danach allein mit ihm spielen."""
+import sys
 from datetime import datetime
+from pathlib import Path
 from threading import Thread
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QGroupBox, QHBoxLayout,
-                               QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
+                               QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
-from src.golf_sensor import CLUBS, GolfSensor
+from src.golf_sensor import CLUBS, GolfSensor, firmware_time, read_firmware
 from src.sensor_model import MIN_SHOTS, TARGETS, SensorModel
 
 try:
@@ -19,6 +21,19 @@ except ImportError:
 
 GREEN, YELLOW = "#7FD49B", "#F0C062"
 SHOT_VALUES = ("club_speed", "speed", "vla", "hla")
+
+
+# Mitgelieferte Firmware: im fertigen Programm neben der EXE, sonst im Quellcode-Ordner
+FIRMWARE = (Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]) / \
+    "firmware" / "golfsensor.ino.bin"
+
+
+def included_firmware():
+    """Stand der mitgelieferten Firmware oder None."""
+    try:
+        return read_firmware(FIRMWARE.read_bytes())
+    except (OSError, ValueError):
+        return None
 
 
 def ready_sound():
@@ -50,6 +65,8 @@ class SensorPage(QWidget):
         self.model = SensorModel(path)
         self.club_data, self.connected, self.filling = None, False, False
         self.sensor_ready, self.r10_ready, self.announced = False, False, False
+        self.firmware, self.new_firmware, self.update_text = None, None, ""  # Stand im Sensor, Stand der Datei, laufendes Update
+        self.restarting, self.included, self.offered = False, included_firmware(), False
 
         self.enabled = QCheckBox("Golfsensor verbinden")
         self.enabled.setChecked(settings.sensor_enabled)
@@ -96,8 +113,10 @@ class SensorPage(QWidget):
         self.left_handed.clicked.connect(lambda on: self.command("links" if on else "rechts"))
         self.dry = QCheckBox("Schwünge ohne Ball zählen")
         self.dry.clicked.connect(lambda on: self.command("trocken" if on else "ball"))
+        self.firmware_button = QPushButton("Firmware aktualisieren …")
+        self.firmware_button.clicked.connect(self.choose_firmware)
         self.info = QLabel(wordWrap=True)
-        for widget in (self.mounted, self.left_handed, self.dry):
+        for widget in (self.mounted, self.left_handed, self.dry, self.firmware_button):
             setup.addWidget(widget)
         setup.addWidget(self.info, 1)
 
@@ -167,6 +186,7 @@ class SensorPage(QWidget):
             sensor.ready.connect(self.ready_changed)
             sensor.info.connect(self.show_info)
             sensor.state.connect(self.connection_changed)
+            sensor.update.connect(self.update_changed)
             sensor.club_selected(self.club_data)
             sensor.start_thread()
             sensor.search_wanted.emit()
@@ -178,6 +198,7 @@ class SensorPage(QWidget):
             self.sensor.shutdown()
             self.sensor = None
         self.connected = self.sensor_ready = False
+        self.new_firmware, self.update_text, self.restarting = None, "", False
 
     def connection_changed(self, connected, text):
         if self.sensor is None:
@@ -192,6 +213,7 @@ class SensorPage(QWidget):
         self.status.setStyleSheet(f"color: {GREEN if self.connected else YELLOW if self.sensor else SOFT}")
         self.search.setVisible(self.sensor is not None and not self.connected)
         self.setup.setVisible(self.connected)
+        self.setup.setEnabled(not self.update_text)
         self.show_ready()
 
     def command(self, text):
@@ -205,6 +227,85 @@ class SensorPage(QWidget):
         self.mounted.setCurrentIndex(max(0, self.mounted.findData(info.get("Mounted"))))
         self.left_handed.setChecked(info.get("Left") is True)
         self.dry.setChecked(info.get("DrySwings") is True)
+        self.firmware = info.get("Version") or None
+        self.firmware_button.setEnabled(self.firmware is not None)
+        self.firmware_button.setText("Neue Firmware aufspielen …" if self.newer() else "Firmware aktualisieren …")
+        self.firmware_button.setStyleSheet(f"color: {YELLOW}" if self.newer() else "")
+        self.firmware_button.setToolTip(f"Im Sensor: Stand {self.firmware}" if self.firmware else
+                                        "Diese Firmware kann noch kein Funk-Update. Einmal die neue per USB aufspielen.")
+        if self.restarting and self.firmware:  # erste Meldung nach dem Neustart
+            worked = self.firmware == self.new_firmware
+            self.end_update(f"Neue Firmware läuft, Stand {self.firmware}" if worked else
+                            f"Die neue Firmware startete nicht richtig. Der Sensor ist zurück auf Stand {self.firmware}")
+        elif self.newer() and not self.offered and not self.update_text:  # einmal je Programmstart ins Protokoll
+            self.offered = True
+            self.report("Für den Golfsensor liegt eine neue Firmware bei: Knopf „Neue Firmware aufspielen …“")
+
+    # ------------------------------------------------------------------ Firmware-Update
+
+    def newer(self):
+        """Ist die mitgelieferte Firmware neuer als die im Sensor?"""
+        included, running = firmware_time(self.included), firmware_time(self.firmware)
+        return bool(included and running and included > running)
+
+    def choose_firmware(self):
+        if self.included:
+            box = QMessageBox(self)
+            box.setWindowTitle("Golfsensor")
+            when = firmware_time(self.included)
+            box.setText("Eine neue Firmware für den Golfsensor liegt bei." if self.newer() else
+                        "Der Sensor hat schon die mitgelieferte Firmware oder eine neuere.")
+            running = firmware_time(self.firmware)
+            box.setInformativeText(f"Im Sensor: {running:%d.%m.%Y %H:%M}\nMitgeliefert: {when:%d.%m.%Y %H:%M}\n\n"
+                                   "Das Aufspielen dauert 2 bis 4 Minuten. Der Sensor bleibt dabei eingeschaltet und in der Nähe. "
+                                   "Kalibrierung und Einstellungen bleiben." if running and when else "")
+            install = box.addButton("Aufspielen" if self.newer() else "Trotzdem aufspielen", QMessageBox.ButtonRole.AcceptRole)
+            other = box.addButton("Andere Datei …", QMessageBox.ButtonRole.ActionRole)
+            cancel = box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(install if self.newer() else cancel)
+            box.exec()
+            if box.clickedButton() is install:
+                self.update_firmware(FIRMWARE)
+            if box.clickedButton() is not other:
+                return
+        path, _ = QFileDialog.getOpenFileName(self, "Firmware für den Golfsensor", "", "Golfsensor-Firmware (*.ino.bin)")
+        if path:
+            self.update_firmware(path)
+
+    def update_firmware(self, path):
+        if self.sensor is None or not self.firmware or self.update_text:
+            return
+        try:
+            image = Path(path).read_bytes()
+            self.new_firmware = read_firmware(image)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Golfsensor", str(error))
+            return
+        self.show_update("Update beginnt")
+        self.sensor.update_wanted.emit(image)
+
+    def update_changed(self, state, text):
+        if self.sensor is None:
+            return
+        if state == "läuft":
+            self.show_update(f"Update {text} % – Sensor in der Nähe und eingeschaltet lassen")
+        elif state == "wartet":
+            self.show_update(f"Funk bei {text} % unterbrochen – geht gleich weiter, Schläger näher an den PC")
+        elif state == "neustart":
+            self.restarting = True
+            self.show_update("Sensor startet neu – Connector bis zu 5 Minuten offen lassen")
+        else:
+            self.end_update(f"Update abgebrochen: {text}. Die bisherige Firmware bleibt im Sensor")
+
+    def show_update(self, text):
+        self.update_text = text
+        self.setup.setEnabled(not text)
+        self.show_ready()
+
+    def end_update(self, text):
+        self.new_firmware, self.restarting = None, False
+        self.show_update("")
+        self.report(text)
 
     def ready_changed(self, ready):
         self.sensor_ready = ready and self.sensor is not None
@@ -216,9 +317,11 @@ class SensorPage(QWidget):
 
     def show_ready(self):
         """Zeigt groß an, ob geschlagen werden kann. Der Ton kommt einmal je Ansprechen."""
-        self.ready.setVisible(self.connected)
+        self.ready.setVisible(self.connected or bool(self.update_text))
         ready = False
-        if self.club == "PT":
+        if self.update_text:
+            text, self.announced = self.update_text, False
+        elif self.club == "PT":
             text = "Putter: Die Kamera zählt"
         elif not self.sensor_ready:
             text, self.announced = "Ball ansprechen und ruhig halten", False
