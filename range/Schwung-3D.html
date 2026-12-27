@@ -706,10 +706,11 @@ const { SCHLAEGER, SCHAFT, FLAECHE, schlaegerwinkel, mischePose } = M_golfer;
 const G = 9.81, TAKT = 250, OBEN = [0, 1, 0], ZIEL = [0, 0, 1], NABE = .15;   // NABE: wie in schwungkern.h, Drehpunkt über dem Griffende
 const PHASEN = ['Ansprechen', 'Ausholen', 'Abschwung', 'Durchschwung', 'Ausschwung'];
 
-const an = (f, i) => [f[i * 3], f[i * 3 + 1], f[i * 3 + 2]];
+const an = (f, i) => [f[i * 3], f[i * 3 + 1], f[i * 3 + 2]], dreiZahlen = x => Array.isArray(x) && x.length === 3 && x.every(Number.isFinite);
 
 // ------------------------------------------------------------------ 1. Zeitpunkte
-function vorbereiten(roh, art) {
+// vor: { treffer, nullpunkt } aus der Ansage des Sensors, soweit bekannt
+function vorbereiten(roh, art, vor = {}) {
   const n = roh.n, w = new Float64Array(n * 3), satt = new Uint8Array(n); let spitze = 0;
   for (let i = 0; i < n * 3; i++) { w[i] = roh.w[i] / GRAD; spitze = Math.max(spitze, Math.abs(roh.w[i])); }
   if (spitze < 250) throw new Error('In diesen Rohdaten steckt kein Schwung: Der Schläger hat sich kaum gedreht.');
@@ -717,11 +718,12 @@ function vorbereiten(roh, art) {
   const voll = spitze > 2010 ? 4000 : 2000, anschlag = voll * .9975; let sattZahl = 0;
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) if (Math.abs(roh.w[i * 3 + k]) >= anschlag) { satt[i] |= 1 << k; }
   const betrag = i => Math.hypot(w[i * 3], w[i * 3 + 1], w[i * 3 + 2]), ruck = i => i < 1 ? 0 : Math.hypot(roh.a[i * 3] - roh.a[i * 3 - 3], roh.a[i * 3 + 1] - roh.a[i * 3 - 2], roh.a[i * 3 + 2] - roh.a[i * 3 - 1]);
-  // Treffer: Der Sensor hört genau 300 Proben nach dem erkannten Schlag auf. Sonst der größte Ruck bei hoher Drehrate
+  // Treffer: Der Sensor nennt ihn oder hört genau 300 Proben danach auf. Sonst der größte Ruck bei hoher Drehrate.
+  // Nicht den größten Ruck in der Nähe nehmen: Der liegt im Nachschwingen, einige Proben zu spät
   let treffer = -1; const zeitraum = roh.t[n - 1];
-  if (art !== 'ohne' && n > 900) { let best = 0; for (let i = n - 312; i <= n - 292; i++) if (ruck(i) > best) { best = ruck(i); treffer = i; } if (best < 5) treffer = n - 300; }
+  if (art !== 'ohne' && n > 900) treffer = vor.treffer > 300 && vor.treffer < n ? vor.treffer : n - 300;
   let schnell = 0; for (let i = 0; i < n; i++) if (betrag(i) > betrag(schnell)) schnell = i;
-  let ball = treffer > 0 && ruck(treffer) >= 5;
+  let ball = false; if (treffer > 0) for (let i = treffer - 1; i < Math.min(n, treffer + 7); i++) ball ||= ruck(i) >= 5;
   if (treffer < 0) { let best = 5; for (let i = Math.max(1, schnell - 80); i < Math.min(n, schnell + 80); i++) if (ruck(i) > best) { best = ruck(i); treffer = i; } ball = treffer > 0; if (!ball) treffer = schnell; }
   // Ruhe: das ruhigste Fenster vor dem Schwung, so spät wie möglich
   const f = Math.max(20, Math.round(.12 * n / zeitraum)), sum = new Float64Array(n + 1), qu = new Float64Array(n + 1), mw = [0, 1, 2].map(() => new Float64Array(n + 1));
@@ -734,11 +736,13 @@ function vorbereiten(roh, art) {
   // spätestes Fenster, das noch als ruhig durchgeht: dort beginnt der Schwung
   for (let i = bis - f - 1; i > best.i; i -= 4) { const m = Math.hypot(...mw.map((x, k) => (x[i + f] - x[i]) / f - (mw[k][r1] - mw[k][r0]) / (r1 - r0))); if (streu(i, i + f) < grenzwert && m < .06) { r1 = i + f; r0 = i; break; } }
   while (r0 > 4 && r1 - r0 < 500 && streu(r0 - 4, r1) < grenzwert) r0 -= 4;
-  const ruhig = best.wert < .35, null_ = ruhig ? mw.map(x => (x[r1] - x[r0]) / (r1 - r0)) : [0, 0, 0], a0 = [0, 0, 0]; for (let i = r0; i < r1; i++) for (let k = 0; k < 3; k++) a0[k] += roh.a[i * 3 + k] / (r1 - r0);
+  const ruhig = best.wert < .35, null_ = dreiZahlen(vor.nullpunkt) ? vor.nullpunkt.slice() : ruhig ? mw.map(x => (x[r1] - x[r0]) / (r1 - r0)) : [0, 0, 0], a0 = [0, 0, 0]; for (let i = r0; i < r1; i++) for (let k = 0; k < 3; k++) a0[k] += roh.a[i * 3 + k] / (r1 - r0);
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) w[i * 3 + k] -= null_[k];
   // Stoß beim Treffer: 7 ms überbrücken, sonst kippt er die Lage
   let sattMs = 0; for (let i = r1; i < treffer - 1; i++) if (satt[i]) { sattZahl++; sattMs += (roh.t[i] - roh.t[i - 1]) * 1000; }
-  if (ball) { const b = Math.min(n - 1, treffer + 8), a = Math.max(0, treffer - 2); for (let i = a + 1; i < b; i++) for (let k = 0; k < 3; k++) w[i * 3 + k] = mische(w[a * 3 + k], w[b * 3 + k], (i - a) / (b - a)); }
+  if (ball && treffer > 9) {   // die letzte Probe davor kann schon gestört sein: wie im Sensor aus den Proben davor fortsetzen (Auswerter::vorTreffer)
+    const b = Math.min(n - 1, treffer + 8), a = treffer - 1, weit = (roh.t[a] - roh.t[a - 1]) / Math.max(roh.t[a - 1] - roh.t[a - 7], 1e-4); for (let k = 0; k < 3; k++) w[a * 3 + k] = w[a * 3 - 3 + k] + (w[a * 3 - 3 + k] - w[a * 3 - 21 + k]) * weit;
+    for (let i = a + 1; i < b; i++) for (let k = 0; k < 3; k++) w[i * 3 + k] = mische(w[a * 3 + k], w[b * 3 + k], (i - a) / (b - a)); }
   return { n, t: roh.t, w, a: roh.a, satt, voll: voll / GRAD, treffer, ball, r0, r1, ruhig, unruhe: best.wert, null_, a0, schwere: V.laenge(a0), sattMs, sattZahl };
 }
 
@@ -899,14 +903,17 @@ const LIE = { 0: 57, 1: 58.5, 2: 61.5, 3: 63.5 };   // üblicher Schaftwinkel be
 
 // ------------------------------------------------------------------ Alles zusammen
 // wahl: { club, links (true/false/null = aus dem Schwung), kal ({schaft, ziel, oben} wie im Sensor), werte (path, face_to_target, angle_of_attack, dyn_loft wie im Connector), art ('schlag'/'ohne') }
+const brauchbar = k => !!k && [k.schaft, k.ziel, k.oben].every(x => dreiZahlen(x) && V.laenge(x) > .5);
 function rekonstruiere(roh, golferFuer, wahl = {}) {
-  const club = SCHLAEGER[wahl.club] ? wahl.club : 'I7', art = SCHLAEGER[club][3], d = vorbereiten(roh, wahl.art), hinweise = [];
+  const club = SCHLAEGER[wahl.club] ? wahl.club : 'I7', art = SCHLAEGER[club][3], d = vorbereiten(roh, wahl.art, wahl), hinweise = [];
   if (V.laenge(d.a0) < .3) throw new Error('Der Beschleunigungssensor liefert keine brauchbaren Werte.');
   const oben = V.norm(d.a0), lk = luecken(d), sattVor = lk.some(l => l.zaehlt); let w = fuelle(d, lk, 1), q = drehe(d, w);
   // Ohne Ball: „Treffer“ ist, wo der Schläger der Ansprechstellung am nächsten kommt, nicht der schnellste Punkt
   if (!d.ball) { let best = 1e9, wo = d.treffer; for (let i = Math.max(d.r1 + 50, d.treffer - 90); i < Math.min(d.n - 5, d.treffer + 90); i++) { const x = Q.winkel(lies4(q, i), [0, 0, 0, 1]); if (x < best) { best = x; wo = i; } } d.treffer = wo; }
   // Schlaghand: Von oben gesehen dreht ein Rechtshänder den Schläger im Abschwung gegen den Uhrzeigersinn
-  let schwenk = 0; for (let i = Math.max(1, d.treffer - 120); i < d.treffer; i++) schwenk += V.punkt(Q.dreh(lies4(q, i), an(w, i)), oben); const linksGemessen = schwenk < 0, links = wahl.links ?? linksGemessen;
+  let schwenk = 0; for (let i = Math.max(1, d.treffer - 120); i < d.treffer; i++) schwenk += V.punkt(Q.dreh(lies4(q, i), an(w, i)), oben); const linksGemessen = schwenk < 0, fest = brauchbar(wahl.kal) ? wahl.kal : null;
+  // Die Kalibrierung kennt die Schlaghand: Das Ziel liegt bei Linkshändern auf der anderen Seite des Schafts
+  const links = fest ? V.punkt(V.kreuz(fest.oben, fest.schaft), fest.ziel) > 0 : wahl.links ?? linksGemessen;
   if (wahl.links != null && wahl.links !== linksGemessen) hinweise.push('Die eingestellte Schlaghand passt nicht zur gemessenen Drehrichtung.');
   const golfer = golferFuer(links), laenge = golfer.arten[art].laenge, ballort = [0, .02, 0], tt = d.t[d.treffer - 1];
   const von = Math.max(0, d.t[d.r1] - .3), mkTakt = (w, q) => { const k = takte(d, w, q, von, d.t[d.n - 1]); k.iTreffer = Math.round((tt - von) * TAKT); k.iStart = Math.min(k.iTreffer - 20, Math.max(0, Math.round((d.t[d.r1] - .02 - von) * TAKT))); k.ball = true; k.stoss = d.ball; k.schwere = d.schwere; return k; };
@@ -924,12 +931,12 @@ function rekonstruiere(roh, golferFuer, wahl = {}) {
   const bezug = V.norm(Math.abs(oben[0]) < .8 ? V.kreuz(oben, [1, 0, 0]) : V.kreuz(oben, [0, 1, 0])), lie0 = LIE[art];
   const mitStaerke = s => { const w2 = fuelle(d, lk, s), q2 = drehe(d, w2); return [mkTakt(w2, q2), vorTreffer(w2, q2), w2, q2]; };
   const gemessen = wahl.werte && [wahl.werte.path, wahl.werte.face_to_target, wahl.werte.angle_of_attack, wahl.werte.dyn_loft].every(Number.isFinite) ? wahl.werte : null;
-  if (wahl.kal && [wahl.kal.schaft, wahl.kal.ziel, wahl.kal.oben].every(x => Array.isArray(x) && x.length === 3 && x.every(Number.isFinite))) { kal = { schaft: V.norm(wahl.kal.schaft), ziel: V.norm(wahl.kal.ziel), oben: V.norm(wahl.kal.oben) }; quelle = wahl.kalQuelle ?? 'kalibriert'; }
+  if (fest) { kal = { schaft: V.norm(wahl.kal.schaft), ziel: V.norm(wahl.kal.ziel), oben: V.norm(wahl.kal.oben) }; quelle = wahl.kalQuelle ?? 'kalibriert'; }
   else {
     // Grob: ringsum probieren, dann fein. Kosten: Beschleunigung, Vorlage, Treffer, üblicher Schaftwinkel
     const z = vorTreffer(w, q), kosten = (x, k2 = k, z2 = z) => { const lie = x[0], ka = einbau(oben, bezug, lie / GRAD, x[1] / GRAD, links), e = rechne(ka, k2, ZUG_LAGE), o = e.h.kosten / KOSTEN; return o + verkehrt(e.v, e.k) + treffStrafe(e, true, z2) + ((lie - lie0) / 4) ** 2; };
     // Der Sensor selbst rechnet ohne Ergänzung der Kuppen. Sind seine Werte da, wird mit denselben Daten verglichen
-    const zS = vorTreffer(d.w, drehe(d, d.w)), anWerte = x => { const ka = einbau(oben, bezug, x[0] / GRAD, x[1] / GRAD, links), o = schlagwerte(zS[0], zS[1], { ...rahmen(ka, oben), schaft: ka.schaft }, ka, club); return verkehrt(vorlage(golfer, art, k, { ...rahmen(ka, oben), schaft: ka.schaft }), k) + ((o.bahn - gemessen.path) / 1) ** 2 + ((o.flaeche - gemessen.face_to_target) / 1.5) ** 2 + ((o.eintreff - gemessen.angle_of_attack) / 1) ** 2 + ((o.dynLoft - gemessen.dyn_loft) / 1.5) ** 2 + ((x[0] - lie0) / 8) ** 2; };
+    const zS = vorTreffer(d.w, drehe(d, d.w)), anWerte = x => { const ka = einbau(oben, bezug, x[0] / GRAD, x[1] / GRAD, links), o = schlagwerte(zS[0], zS[1], { ...rahmen(ka, oben), schaft: ka.schaft }, ka, club); return verkehrt(vorlage(golfer, art, k, { ...rahmen(ka, oben), schaft: ka.schaft }), k) + ((o.bahn - gemessen.path) / 1) ** 2 + ((o.flaeche - gemessen.face_to_target) / 1.5) ** 2 + ((o.eintreff - gemessen.angle_of_attack) / 1) ** 2 + ((o.dynLoft - gemessen.dyn_loft) / 1.5) ** 2 + tempoFehler(o, gemessen).reduce((s, y) => s + Math.min(y * y, 400), 0) + ((x[0] - lie0) / 12) ** 2; };
     const ziel = gemessen ? anWerte : kosten, probe = []; for (let g = 0; g < 360; g += 15) probe.push({ x: [lie0, g], y: ziel([lie0, g]) }); probe.sort((a, b) => a.y - b.y);
     const beste = probe.slice(0, 2).map(p => suche(ziel, p.x, [3, 7], 45)).sort((a, b) => a.y - b.y)[0]; kal = einbau(oben, bezug, beste.x[0] / GRAD, beste.x[1] / GRAD, links); quelle = gemessen ? 'Schlagwerte' : 'geschätzt'; guete = beste.y;
     if (gemessen && beste.y > 25) hinweise.push('Schlagwerte und Rohdaten passen nicht gut zusammen, vielleicht gehören sie zu verschiedenen Schwüngen.');
@@ -992,6 +999,24 @@ function baue(x) {
 }
 const tempoHand = (b, i) => V.abstand(b[i - 2].hand, b[i].hand) / (b[i].t - b[i - 2].t);
 
+// Tempo und Drehung um den Schaft hängen stark davon ab, wo der Schaft im Sensor liegt. Auf Grad umgerechnet: 1,5 % Tempo oder 25 Grad/s zählen wie 1 Grad
+const tempoFehler = (o, v) => [v.club_speed > 0 ? (o.schlaegerTempo * 2.236936 / v.club_speed - 1) / .015 : 0, Number.isFinite(v.closure) ? (o.schliessen - v.closure) / 25 : 0];
+// Das Nötige aus einem Schwung, um die Einbaulage mit den Schlagwerten des Sensors zu vergleichen. null: ungeeignet
+function messprobe(roh, v, club, links) {
+  if (!v || ![v.path, v.face_to_target, v.angle_of_attack, v.dyn_loft].every(Number.isFinite)) return null;
+  try { const d = vorbereiten(roh, 'schlag'); if (!d.ruhig) return null; const q = drehe(d, d.w), i = d.treffer - 1; return { oben: V.norm(d.a0), q: lies4(q, i), w: an(d.w, i), v, club, links }; } catch { return null; }
+}
+const probenFehler = (x, ka) => { const o = schlagwerte(x.q, x.w, rahmen(ka, x.oben), ka, x.club), a = [o.bahn - x.v.path, o.flaeche - x.v.face_to_target, o.eintreff - x.v.angle_of_attack, o.dynLoft - x.v.dyn_loft, ...tempoFehler(o, x.v)]; return Math.sqrt(a.reduce((s, y) => s + Math.min(y * y, 900), 0) / a.length); };
+// Eine Einbaulage für viele Schwünge zugleich suchen. Ein Schwung allein lässt sie um 10 bis 40 Grad offen, ab etwa fünf stimmt sie auf 1 bis 3 Grad
+function einbaulageAus(proben) {
+  const links = proben.filter(x => x.links).length * 2 > proben.length, alle = proben.filter(x => x.links === links); if (alle.length < 3) return null;
+  const oben = V.norm(alle.reduce((s, x) => V.plus(s, x.oben), [0, 0, 0])), bezug = V.norm(Math.abs(oben[0]) < .8 ? V.kreuz(oben, [1, 0, 0]) : V.kreuz(oben, [0, 1, 0])), bau = x => einbau(oben, bezug, x[0] / GRAD, x[1] / GRAD, links);
+  const ziel = x => { const ka = bau(x); let s = ((x[0] - 58) / 12) ** 2; for (const y of alle) s += Math.min(probenFehler(y, ka), 12); return s; };
+  const start = []; for (let l = 40; l <= 72; l += 8) for (let d = 0; d < 360; d += 12) start.push({ x: [l, d], y: ziel([l, d]) }); start.sort((a, b) => a.y - b.y);
+  const beste = start.slice(0, 3).map(p => suche(ziel, p.x, [3, 6], 60)).sort((a, b) => a.y - b.y)[0], kal = bau(beste.x), f = alle.map(x => probenFehler(x, kal)).sort((a, b) => a - b);
+  return f[f.length >> 1] < 6 ? { kal, zahl: f.filter(x => x < 12).length, fehler: f[f.length >> 1] } : null;
+}
+
 // Mehrere Schwünge mit demselben fest eingeklebten Sensor haben dieselbe Einbaulage: mitteln, Ausreißer weglassen.
 function gemeinsameEinbaulage(liste) {
   const g = liste.filter(x => x.kal); if (g.length < 2) return null; const nah = (a, b) => Math.acos(grenze(V.punkt(a, b), -1, 1)) * GRAD; let best = [];
@@ -999,7 +1024,7 @@ function gemeinsameEinbaulage(liste) {
   if (best.length < 2 || best.length < g.length * .5) return null; const mittel = f => V.norm(best.reduce((s, x) => V.plus(s, x.kal[f]), [0, 0, 0])); return { kal: { schaft: mittel('schaft'), ziel: mittel('ziel'), oben: mittel('oben') }, zahl: best.length };
 }
 
-return { PHASEN, schlagwerte, schaetzeBall, rekonstruiere, gemeinsameEinbaulage };
+return { PHASEN, schlagwerte, schaetzeBall, rekonstruiere, gemeinsameEinbaulage, messprobe, probenFehler, einbaulageAus };
 })();
 // ---- sensor.js
 const M_sensor = (() => {
@@ -1040,6 +1065,11 @@ function schreibeCsv(r) {
   const z = [SPALTEN]; for (let i = 0; i < r.n; i++) z.push([Math.round(r.t[i] * 1e6), ...[0, 1, 2].map(k => r.a[i * 3 + k].toFixed(3)), ...[0, 1, 2].map(k => r.w[i * 3 + k].toFixed(1))].join(',')); return z.join('\n') + '\n';
 }
 
+// Einbaulage, Nullpunkt und Treffer stehen seit der Firmware vom 27.12.2026 in einer Zeile „# {...}“ vor den Spalten
+function leseAngaben(text) {
+  const m = /^#\s*(\{.*\})\s*$/m.exec(text.slice(0, 2000)); try { return m ? JSON.parse(m[1]) : {}; } catch { return {}; }
+}
+
 // Art und Zeit stehen im Dateinamen: 2026-12-26_15-04-05_schlag.csv
 function deuteName(name) {
   const m = /(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)-(\d\d)(?:-\d+)?_(schlag|ohne)\.csv$/.exec(name); if (!m) return { art: null, zeit: null };
@@ -1061,15 +1091,15 @@ async function leseZip(bytes) {
   return aus;
 }
 
-// Schlagliste des Connectors (sensor-schlaege.json): der Schlag, der höchstens 20 s neben der Rohdatei liegt.
-// Die Rohdaten kommen einige Sekunden nach dem Schlag an, die Datei ist also etwas jünger.
+// Schlagliste des Connectors (sensor-schlaege.json): der Schlag, zu dem die Rohdatei gehört.
+// Die Rohdaten kommen einige Sekunden nach dem Schlag an, meist 3 bis 12. Bei schneller Folge liegt sonst der nächste Schlag näher an der Datei.
 function passenderSchlag(liste, zeit) {
-  if (!zeit || !Array.isArray(liste?.schlaege)) return null; let best = null, abstand = 20;
-  for (const s of liste.schlaege) { const d = (zeit - new Date(s.zeit)) / 1000; if (d > -3 && Math.abs(d) < abstand) { best = s; abstand = Math.abs(d); } }
+  if (!zeit || !Array.isArray(liste?.schlaege)) return null; let best = null, abstand = 13;
+  for (const s of liste.schlaege) { const d = (zeit - new Date(s.zeit)) / 1000, neben = Math.abs(d - 7.5); if (d >= 0 && neben < abstand) { best = s; abstand = neben; } }
   return best;
 }
 
-return { SPALTEN, leseCsv, lesePakete, schreibePakete, schreibeCsv, deuteName, leseZip, passenderSchlag };
+return { SPALTEN, leseCsv, leseAngaben, lesePakete, schreibePakete, schreibeCsv, deuteName, leseZip, passenderSchlag };
 })();
 // ---- kuenstlich.js
 const M_kuenstlich = (() => {
@@ -1176,17 +1206,85 @@ function stelleNach(werte, club, links = false) {
 
 return { testschlag, stelleNach };
 })();
+// ---- rechner.js
+const M_rechner = (() => {
+// Rechnet Schwünge in einer eigenen Spur (Web Worker). In der Spur der Anzeige stünde das Bild dabei bis zu einer Sekunde still.
+const { rekonstruiere, messprobe, probenFehler, einbaulageAus } = M_rekonstruktion;
+const { leseCsv, leseAngaben } = M_sensor;
+const { stelleNach } = M_range;
+const { Golfer } = M_golfer;
+
+// a: { csv oder roh oder nach (Schlagwerte zum Nachstellen), werte, club, links, art, kal, nullpunkt, treffer, kalQuelle, proben (andere Schwünge) }
+function loese(a, golferFuer) {
+  let { roh = null, kal = null, nullpunkt = null, treffer = null, kalQuelle = 'kalibriert' } = a, gruppe = 0, probe = null;
+  if (a.csv) { roh = leseCsv(a.csv); const k = leseAngaben(a.csv); if (k.schaft) { kal = k; nullpunkt = k.nullpunkt; treffer = k.treffer; } }
+  if (a.nach) { const p = stelleNach(a.nach, a.club, a.links === true); roh = p.roh; kal = p.kal; }
+  else if (!kal && a.art !== 'ohne') {
+    probe = messprobe(roh, a.werte, a.club, a.links === true);
+    const alle = [...(a.proben ?? []), ...(probe ? [probe] : [])], m = alle.length > 2 ? einbaulageAus(alle) : null;
+    if (m && (!probe || probenFehler(probe, m.kal) < 12)) { kal = m.kal; gruppe = m.zahl; kalQuelle = 'gemitteltWerte'; }
+  } else if (!kal) { const m = einbaulageAus(a.proben ?? []); if (m) { kal = m.kal; gruppe = m.zahl; kalQuelle = 'gemitteltWerte'; } else if (a.nurMitLage) throw new Error('Einbaulage noch unbekannt'); }
+  const r = rekonstruiere(roh, golferFuer, { club: a.club, links: a.links ?? null, kal, kalQuelle, werte: a.werte, art: a.art, nullpunkt, treffer }); return { r, roh, probe, gruppe };
+}
+const loeseProben = l => l.map(a => { try { return leseAngaben(a.csv).schaft ? null : messprobe(leseCsv(a.csv), a.werte, a.club, a.links === true); } catch { return null; } });
+
+// Die Haltungen sind Zehntausende kleine Listen. Als ein Block kommen sie ohne Ruckler herüber
+const FELD = 7;
+function packe(r) {
+  const n = r.bilder[0].pose.length, p = new Float32Array(r.bilder.length * n * FELD); let i = 0; for (const b of r.bilder) for (const k of b.pose) { p.set(k.o, i); p.set(k.q, i + 3); i += FELD; }
+  return { ...r, golfer: null, bilder: r.bilder.map(({ pose, ...b }) => b), posen: p, knochen: n };
+}
+function entpacke(r, golfer) {
+  const { posen: p, knochen: n, ...aus } = r; aus.golfer = golfer;
+  // Erst beim Ansehen zerlegen: Je Bild werden höchstens zwei Haltungen gebraucht
+  aus.bilder.forEach((b, j) => Object.defineProperty(b, 'pose', { configurable: true, enumerable: true, get() { const l = new Array(n); for (let k = 0, i = j * n * FELD; k < n; k++, i += FELD) l[k] = { o: [p[i], p[i + 1], p[i + 2]], q: [p[i + 3], p[i + 4], p[i + 5], p[i + 6]] }; Object.defineProperty(b, 'pose', { value: l, enumerable: true }); return l; } })); return aus;
+}
+
+const TEILE = ['M_mathe', 'M_ballflug', 'M_golfer', 'M_rekonstruktion', 'M_sensor', 'M_kuenstlich', 'M_range', 'M_rechner'];
+function dienst() {   // läuft im Worker
+  const golfer = {};
+  self.onmessage = e => { const { id, tat, a, wer } = e.data; try {
+    if (tat === 'golfer') { golfer[wer] = [new Golfer(a, false), new Golfer(a, true)]; self.postMessage({ id, aus: true }); return; }
+    if (tat === 'proben') { self.postMessage({ id, aus: loeseProben(a) }); return; }
+    const x = loese(a, links => golfer[wer][links ? 1 : 0]), r = packe(x.r); self.postMessage({ id, aus: { ...x, r } }, [r.posen.buffer]);
+  } catch (f) { self.postMessage({ id, fehler: f.message }); } };
+}
+
+// golferFuer(wer, links): die Figuren der Anzeige
+class Rechner {
+  constructor(golferFuer) {
+    this.golferFuer = golferFuer; this.offen = new Map(); this.nr = 0; this.kennt = {}; this.spur = null;
+    try {
+      const text = document.querySelector('script[type=module]').textContent.replace(/\r/g, ''), teile = TEILE.map(n => { const m = new RegExp(`^const ${n} = \\(\\(\\) => \\{$[\\s\\S]*?^\\}\\)\\(\\);$`, 'm').exec(text); if (!m) throw new Error(`${n} fehlt`); return m[0]; });
+      const url = URL.createObjectURL(new Blob([teile.join('\n') + '\nM_rechner.dienst();'], { type: 'text/javascript' })); this.spur = new Worker(url);
+      this.spur.onmessage = e => { const o = this.offen.get(e.data.id); this.offen.delete(e.data.id); if (o) e.data.fehler ? o.nein(new Error(e.data.fehler)) : o.ja(e.data.aus); };
+      this.spur.onerror = e => { console.warn('Eigene Rechenspur fällt aus:', e.message); this.spur = null; for (const o of this.offen.values()) o.nein(new Error('Rechenspur')); this.offen.clear(); };
+    } catch (e) { console.warn('Keine eigene Rechenspur:', e.message); }
+  }
+  frage(tat, a, wer) { return new Promise((ja, nein) => { const id = ++this.nr; this.offen.set(id, { ja, nein }); this.spur.postMessage({ id, tat, a, wer }); }); }
+  // Figur mitgeben, bevor der erste Schwung mit ihr gerechnet wird
+  async golfer(wer, bytes) { if (!this.spur || this.kennt[wer]) return; this.kennt[wer] = true; try { await this.frage('golfer', bytes, wer); } catch (e) { console.warn(e.message); } }
+  async loese(a, wer) {
+    if (this.spur) try { const x = await this.frage('loese', a, wer); x.r = entpacke(x.r, this.golferFuer(wer, x.r.links)); return x; } catch (e) { if (this.spur) throw e; }
+    return loese(a, links => this.golferFuer(wer, links));   // ohne eigene Spur geht es auch, nur ruckelt es dann
+  }
+  async proben(l) { if (this.spur) try { return await this.frage('proben', l); } catch (e) { if (this.spur) throw e; } return loeseProben(l); }
+}
+
+return { loese, packe, entpacke, dienst, Rechner };
+})();
 // ---- app.js
 const M_app = (() => {
 // Oberfläche: Schwünge laden, abspielen, vergleichen. Schnittstelle für den Connector: window.Schwung3D (siehe README.md).
 const { V, grenze, glatt, mische } = M_mathe;
 const { Ansicht } = M_ansicht;
-const { rekonstruiere, gemeinsameEinbaulage, PHASEN } = M_rekonstruktion;
-const { leseCsv, lesePakete, leseZip, deuteName, passenderSchlag } = M_sensor;
+const { gemeinsameEinbaulage, PHASEN } = M_rekonstruktion;
+const { Rechner } = M_rechner;
+const { leseCsv, leseAngaben, lesePakete, leseZip, deuteName, passenderSchlag } = M_sensor;
 const { SCHLAEGER } = M_golfer;
 const { erzeuge } = M_kuenstlich;
 const { MPH, ZIELE, ballOrt, flugAus } = M_ballflug;
-const { testschlag, stelleNach } = M_range;
+const { testschlag } = M_range;
 
 const $ = id => document.getElementById(id), frage = new URLSearchParams(location.search), z = (v, s = 1) => Number.isFinite(v) ? v.toFixed(s).replace('.', ',').replace('-', '−') : '–';
 const holeDatei = async name => { const e = document.getElementById('datei:' + name); if (e) { const s = atob(e.textContent), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; } const a = await fetch('assets/' + name); if (!a.ok) throw new Error(`${name} fehlt.`); return new Uint8Array(await a.arrayBuffer()); };
@@ -1200,29 +1298,41 @@ let modus = 'schwung', wartet = false, danach = null, ruhe = null, imConnector =
 let ansicht, liste = [], nr = -1, gegen = -1, t = 0, laeuft = false, pause = 0, zuletzt = 0, blitz = 0, kZiel = null, naechste = 1; const golferL = {};
 
 // ------------------------------------------------------------------ Schwünge
-const golferFuer = links => golferL[links];
+let rechner = null;
 const aktuell = () => liste[nr] ?? ruhe;
-function rechne(s) {
-  s.r = rekonstruiere(s.roh, golferFuer, { club: s.club, links: s.links ?? null, kal: s.kal ?? s.kalGruppe ?? null, kalQuelle: s.kal ? 'kalibriert' : s.gruppeWerte ? 'gemitteltWerte' : 'gemittelt', werte: s.werte, art: s.art }); s.flug = s.flugwerte ? flugAus(s.flugwerte) : s.r.ball ? flugAus(ausRechnung(s.r.werte)) : null; s.flug10 = s.quelle === 'r10' ? null : flugAus(s.r10);
-  s.r.spitze = Math.max(...s.r.bilder.map(b => b.tempo)); s.kalEigen ??= !s.kal ? { kal: s.r.kal, links: s.r.links, quelle: s.r.kalQuelle } : null;
+// Bisher bekannte Schwünge ohne Kalibrierung, aus denen sich die Einbaulage gemeinsam ergibt
+const probenAusser = s => liste.filter(x => x !== s && x.probe).slice(-12).map(x => x.probe);
+const auftrag = s => ({ csv: s.csv ?? null, roh: s.csv ? null : s.roh, nach: s.nachgestellt && !s.csv ? s.werte ?? s.flugwerte ?? {} : null, werte: s.werte, club: s.club, links: s.links ?? null, art: s.art, kal: s.kal ?? s.kalGruppe ?? null, nullpunkt: s.nullpunkt ?? null, treffer: s.treffer ?? null, kalQuelle: s.kal ? 'kalibriert' : 'gemittelt', proben: s.werte || s.quelle === 'sensor' ? probenAusser(s) : [], nurMitLage: !!s.nurMitLage });
+function uebernimm(s, x) {
+  s.r = x.r; if (!s.nachgestellt) s.roh = x.roh; s.fertig = null; s.veraltet = false; if (x.probe) s.probe = x.probe; if (x.gruppe) s.gruppe = x.gruppe;
+  s.flug = s.flugwerte ? flugAus(s.flugwerte) : s.r.ball ? flugAus(ausRechnung(s.r.werte)) : null; s.flug10 = s.quelle === 'r10' ? null : flugAus(s.r10);
+  s.r.spitze = s.r.bilder.reduce((m, b) => Math.max(m, b.tempo), 0); s.kalEigen ??= !s.kal ? { kal: s.r.kal, links: s.r.links, quelle: s.r.kalQuelle } : null;
+  // Schwünge, deren Einbaulage nur geraten war, beim nächsten Ansehen noch einmal rechnen
+  if (x.gruppe) for (const o of liste) if (o !== s && o.r && o.probe && o.r.kalQuelle === 'Schlagwerte') o.veraltet = true;
 }
+async function rechne(s) { uebernimm(s, await rechner.loese(auftrag(s), wahl.wer)); }
 // meta: { name, zeit, club, links, kal, werte, r10, art, kuenstlich }
 const ausRechnung = w => ({ speed: w.ballTempo * MPH, vla: w.start, hla: w.richtung, total_spin: w.spin, spin_axis: w.achse, club_speed: w.schlaegerTempo * MPH });
 // Gehören die Rohdaten zu diesem Schlag? Sonst stünde neben 74 mph vom Sensor ein ganz anderer Schwung
-function pruefeTempo(s) { const soll = s.werte?.club_speed ?? s.flugwerte?.club_speed, ist = s.r.werte.schlaegerTempo * MPH; if (soll > 0 && s.art !== 'ohne' && !(ist > soll * .5 && ist < soll * 1.8)) throw new Error(`Die Rohdaten passen nicht zum Schlag (${z(ist, 0)} statt ${z(soll, 0)} mph).`); }
+function pruefeTempo(s, r) { const soll = s.werte?.club_speed ?? s.flugwerte?.club_speed, ist = r.werte.schlaegerTempo * MPH; if (soll > 0 && s.art !== 'ohne' && !(ist > soll * .5 && ist < soll * 1.8)) throw new Error(`Die Rohdaten passen nicht zum Schlag (${z(ist, 0)} statt ${z(soll, 0)} mph).`); }
 // Schläge aus der Liste des Connectors werden erst gerechnet, wenn man sie ansieht
-function bereite(s) { if (s.r) return s; if (s.csv) try { s.roh = leseCsv(s.csv); s.nachgestellt = false; s.csv = null; rechne(s); pruefeTempo(s); gruppiere(); return s; } catch (e) { meldung(e.message, 6); s.csv = null; s.kal = null; s.unpassend = true; s.nachgestellt = true; } if (s.nachgestellt) Object.assign(s, stelleNach(s.werte ?? s.flugwerte, s.club, s.links === true)); rechne(s); return s; }
-function neu(roh, meta = {}) { const s = { id: naechste++, roh, name: 'Schwung', ...meta, club: SCHLAEGER[meta.club] ? meta.club : 'I7' }; rechne(s); liste.push(s); return s; }
-// Mehrere eigene Schwünge ohne Kalibrierung: gemeinsame Einbaulage macht alle genauer
-function gruppiere() {
-  const g = liste.filter(s => s.r && !s.kuenstlich && !s.nachgestellt && !s.kal && s.kalEigen), w = g.filter(s => s.kalEigen.quelle === 'Schlagwerte'), m = (w.length > 1 ? gemeinsameEinbaulage(w.map(s => s.kalEigen)) : w.length ? { kal: w[0].kalEigen.kal, zahl: 1 } : null) ?? gemeinsameEinbaulage(g.map(s => s.kalEigen)); if (!m) return;
-  for (const s of g) { if (w.length && s.kalEigen.quelle === 'Schlagwerte' && m.zahl === 1) continue; s.kalGruppe = m.kal; s.gruppe = m.zahl; s.gruppeWerte = w.length > 0; try { rechne(s); } catch { s.kalGruppe = null; rechne(s); } }
+async function bereite(s) {
+  if (s.fertig) { Object.assign(s, s.fertig.dazu); uebernimm(s, s.fertig.x); } if (s.r && !s.veraltet) return s;
+  if (s.csv) { const csv = s.csv; try { s.nachgestellt = false; const x = await rechner.loese(auftrag(s), wahl.wer); pruefeTempo(s, x.r); s.csv = null; if (x.r.kalQuelle === 'kalibriert') s.kal = x.r.kal; uebernimm(s, x); return s; } catch (e) { meldung(e.message, 6); if (s.csv === csv) s.csv = null; s.kal = null; s.unpassend = true; s.nachgestellt = true; } }
+  await rechne(s); return s;
+}
+async function neu(roh, meta = {}) { const s = { id: naechste++, roh, name: 'Schwung', ...meta, club: SCHLAEGER[meta.club] ? meta.club : 'I7' }; await rechne(s); liste.push(s); return s; }
+// Mehrere eigene Schwünge ohne Kalibrierung und ohne Schlagwerte: gemeinsame Einbaulage macht alle genauer
+async function gruppiere() {
+  const g = liste.filter(s => s.r && !s.kuenstlich && !s.nachgestellt && !s.kal && !s.probe && !s.gruppe && s.kalEigen), m = gemeinsameEinbaulage(g.map(s => s.kalEigen)); if (!m) return;
+  for (const s of g) { s.kalGruppe = m.kal; try { await rechne(s); s.gruppe = m.zahl; } catch { s.kalGruppe = null; await rechne(s); } }
 }
 
-async function waehle(i, nochmal = false) {
-  const s = bereite(liste[i]); nr = i; danach = null; wartet = false; if (gegen === i) gegen = -1; await ansicht.setzeSchwung(s.r, wahl.wer); await setzeGegen(gegen); if (!nochmal) { t = s.r.zeiten.los - .25; pause = 0; laeuft = true; } zeigeListe(); zeigeWerte(); zeigeKurve(); setzeKamera(wahl.kamera, !kZiel); $('club').value = s.club; $('hand').value = s.links == null ? '' : s.links ? 'l' : 'r'; knopfSpiel();
+// schlag: gleich auf der Range schlagen
+async function waehle(i, nochmal = false, schlag = false) {
+  const s = await bereite(liste[i]); i = liste.indexOf(s); if (gegen === i) gegen = -1; const r = s.r; await ansicht.setzeSchwung(r, wahl.wer); nr = i; danach = null; wartet = false; if (schlag) beginne(r); await setzeGegen(gegen); if (schlag) { /* läuft schon */ } else if (!nochmal) { t = s.r.zeiten.los - .25; pause = 0; laeuft = true; } zeigeListe(); zeigeWerte(); zeigeKurve(); setzeKamera(wahl.kamera, !kZiel); $('club').value = s.club; $('hand').value = s.links == null ? '' : s.links ? 'l' : 'r'; knopfSpiel();
 }
-async function setzeGegen(i) { gegen = i; await ansicht.setzeGeist(i >= 0 ? bereite(liste[i]).r : null, wahl.wer); zeigeListe(); }
+async function setzeGegen(i) { gegen = i; if (i >= 0 || ansicht.geist) await ansicht.setzeGeist(i >= 0 ? (await bereite(liste[i])).r : null, wahl.wer); zeigeListe(); }
 
 async function ladeDateien(dateien) {
   const neue = [], fehler = []; meldung('Schwünge werden gelesen …', 0); await atme();
@@ -1231,15 +1341,15 @@ async function ladeDateien(dateien) {
     if (b[0] === 0x50 && b[1] === 0x4b) { for (const e of await leseZip(b)) { if (/\.csv$/i.test(e.name)) csv.push([e.name, e.inhalt]); else if (/sensor-schlaege\.json$/.test(e.name)) try { schlaege = JSON.parse(new TextDecoder().decode(e.inhalt)); } catch { fehler.push('Die Schlagliste ist nicht lesbar.'); } } if (!csv.length) throw new Error('Keine Rohdaten in der ZIP. Im Connector zuerst schwingen, dann „Testdaten sichern“.'); } else csv.push([d.name, b]);
     if (/\.json$/i.test(d.name)) { neue.push(...ausListe(JSON.parse(new TextDecoder().decode(b)))); continue; }
     csv.sort((a, b) => a[0] < b[0] ? -1 : 1);
-    for (const [name, inhalt] of csv) { const kurz = name.split('/').pop(); try { const n = deuteName(name), sch = passenderSchlag(schlaege, n.zeit), S = sch?.sensor, zeit = n.zeit; meldung(`${kurz} wird gerechnet …`, 0); await atme(); neue.push(neu(leseCsv(new TextDecoder().decode(inhalt)), { name: zeit ? zeit.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' Uhr' : kurz.replace(/\.\w+$/, ''), art: n.art, club: club(sch?.schlaeger ?? S?.club), werte: S ?? null, r10: sch?.r10 ?? null })); } catch (e) { fehler.push(`${kurz}: ${e.message}`); } }
+    for (const [name, inhalt] of csv) { const kurz = name.split('/').pop(); try { const n = deuteName(name), sch = n.art === 'ohne' ? null : passenderSchlag(schlaege, n.zeit), S = sch?.sensor, zeit = n.zeit; meldung(`${kurz} wird gerechnet …`, 0); await atme(); const text = new TextDecoder().decode(inhalt), k = leseAngaben(text); neue.push(await neu(leseCsv(text), { ...(k.schaft ? { kal: k, nullpunkt: k.nullpunkt, treffer: k.treffer } : {}), name: zeit ? zeit.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' Uhr' : kurz.replace(/\.\w+$/, ''), art: n.art, club: club(sch?.schlaeger ?? S?.club), werte: S ?? null, r10: sch?.r10 ?? null })); } catch (e) { fehler.push(`${kurz}: ${e.message}`); } }
   } catch (e) { fehler.push(`${d.name}: ${e.message}`); }
-  if (neue.length) { gruppiere(); zeigeListe(); await waehle(liste.indexOf(neue[0])); } meldung(fehler.length ? fehler.slice(0, 4).join(' ') + (fehler.length > 4 ? ` Und ${fehler.length - 4} weitere.` : '') : `${neue.length} ${neue.length === 1 ? 'Schwung' : 'Schwünge'} geladen.`, fehler.length ? 9 : 3); return neue;
+  if (neue.length) { await gruppiere(); zeigeListe(); await waehle(liste.indexOf(neue[0])); } meldung(fehler.length ? fehler.slice(0, 4).join(' ') + (fehler.length > 4 ? ` Und ${fehler.length - 4} weitere.` : '') : `${neue.length} ${neue.length === 1 ? 'Schwung' : 'Schwünge'} geladen.`, fehler.length ? 9 : 3); return neue;
 }
 const club = k => { k = String(k ?? '').toUpperCase(); return SCHLAEGER[k] ? k : { D: 'DR', '3W': 'W3', '5W': 'W5', '3H': 'H3', '4H': 'H4' }[k] ?? (/^[4-9]I$/.test(k) ? 'I' + k[0] : 'I7'); }, atme = () => new Promise(r => setTimeout(r, 0));
 
-function beispiele() {
+async function beispiele() {
   const b = [[{ club: 'I7', saat: 3, pfad: 1.5, zu: 3, lehne: 3, schlaegerOben: 235 }, 'Eisen 7, gerade', true], [{ club: 'DR', omega: 36, lie: 56, lehne: -1, schlaegerOben: 255, saat: 11, armEbene: 67, ausholen: .9 }, 'Driver, volles Tempo', true], [{ club: 'I7', pfad: 6, zu: 1, lehne: 1, steil: 7, saat: 4, armEbene: 74 }, 'Eisen 7, von außen', true], [{ club: 'SW', schlaegerOben: 105, armOben: 62, omega: 14, lehne: 5, ausholen: .7, abschwung: .3, saat: 10, lie: 63 }, 'Sand Wedge, halber Schwung', true], [{ club: 'I7', saat: 23, lehne: 3 }, 'Eisen 7, Sensor nicht kalibriert', false]];
-  for (const [e, name, mit] of b) { const p = erzeuge(e); neu(p.roh, { name, club: p.club, kal: mit ? p.wahr.kal : null, art: 'schlag', kuenstlich: true }); }
+  for (const [e, name, mit] of b) { const p = erzeuge(e); await neu(p.roh, { name, club: p.club, kal: mit ? p.wahr.kal : null, art: 'schlag', kuenstlich: true }); }
 }
 
 // ------------------------------------------------------------------ Anzeigen
@@ -1322,38 +1432,47 @@ function male(zeit, r, s) {
 
 // ------------------------------------------------------------------ Driving Range
 const QUELLE = { sensor: 'Golfsensor', r10: 'Garmin R10', kamera: 'Handykamera', test: 'Testschlag' }, UHR = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
-async function setzeRuhe(club) { const p = erzeuge({ club, omega: 28 }); ruhe = { club, r: rekonstruiere(p.roh, golferFuer, { club, kal: p.wahr.kal, art: 'schlag' }), leer: true }; if (nr < 0) { await ansicht.setzeSchwung(ruhe.r, wahl.wer); t = ruhe.r.zeiten.start; } }
-async function waehleSchlaeger(k) { $('rclub').value = k; if (ruhe?.club !== k) await setzeRuhe(k); if (modus === 'range' && wartet) await stelleHin(); }
+let hand = false;   // Linkshänder? Gilt für die Figur, die am Ball wartet
+async function setzeRuhe(club, links = hand) { const p = erzeuge({ club, omega: 28, links }), x = await rechner.loese({ roh: p.roh, club, links, kal: p.wahr.kal, art: 'schlag' }, wahl.wer); ruhe = { club, links, r: x.r, leer: true }; if (nr < 0) { await ansicht.setzeSchwung(ruhe.r, wahl.wer); t = ruhe.r.zeiten.start; } }
+async function waehleSchlaeger(k, links = hand) { $('rclub').value = k; hand = links; if (ruhe?.club !== k || ruhe.links !== hand) await setzeRuhe(k); if (modus === 'range' && wartet) await stelleHin(); }
 // Zwischen den Schlägen steht die Figur mit dem gewählten Schläger am Ball
-async function stelleHin() { const k = $('rclub').value, r = liste[nr] && liste[nr].club === k && liste[nr].r.ball ? liste[nr].r : ruhe.r; if (ansicht.r !== r) await ansicht.setzeSchwung(r, wahl.wer); wartet = true; laeuft = false; t = r.zeiten.start; }
+async function stelleHin() { if (liste[nr]?.fertig) { await bereite(liste[nr]); zeigeWerte(); } const k = $('rclub').value, r = liste[nr] && liste[nr].club === k && liste[nr].r.ball ? liste[nr].r : ruhe.r; if (ansicht.r !== r) await ansicht.setzeSchwung(r, wahl.wer); wartet = true; laeuft = false; t = r.zeiten.start; }
 async function setzeModus(m, spielen = false) {
   modus = m; danach = null; document.body.classList.toggle('range', m === 'range'); for (const [k, x] of [['mrange', 'range'], ['mschwung', 'schwung']]) $(k).setAttribute('aria-pressed', m === x); $('rechts').hidden = !liste[nr]; kZiel = null; wahl.rkam = true;
-  if (m === 'range') { await stelleHin(); Object.assign(ansicht.kamera, RKAM, { ziel: RKAM.ziel.slice() }); }
+  if (m === 'range') { await stelleHin(); if (modus !== m) return; Object.assign(ansicht.kamera, RKAM, { ziel: RKAM.ziel.slice() }); }
   else { wartet = false; if (liste[nr]) { await ansicht.setzeSchwung(liste[nr].r, wahl.wer); if (spielen) { t = liste[nr].r.zeiten.los - .25; laeuft = true; pause = 0; } } setzeKamera(wahl.kamera || 'vorn', true); knopfSpiel(); }
   zeigeListe(); if (liste[nr]) { zeigeWerte(); zeigeKurve(); }
 }
-function schlage() { const s = liste[nr]; if (!s?.r) return; ansicht.setzeSchwung(s.r, wahl.wer).then(() => { wartet = false; laeuft = true; wahl.rkam = true; danach = null; t = s.r.zeiten.oben - .1; }); }
+const beginne = r => { wartet = false; laeuft = true; wahl.rkam = true; danach = null; pause = 0; t = r.zeiten.los; };
+function schlage() { const s = liste[nr]; if (!s?.r) return; const r = s.r; if (ansicht.r === r) beginne(r); else ansicht.setzeSchwung(r, wahl.wer).then(() => { if (liste[nr] === s) beginne(r); }); }
 async function neuerSchlag(m) {
   const flugwerte = m.flug ?? m.r10, s = { id: naechste++, fremd: m.id ?? null, quelle: m.quelle ?? 'sensor', club: club(m.club), links: m.links ?? null, name: m.name ?? new Date().toLocaleTimeString('de-DE', UHR) + ' Uhr', flugwerte, werte: m.werte ?? null, r10: m.quelle === 'r10' ? flugwerte : m.r10 ?? null, nachgestellt: true, art: 'schlag' };
-  if (!flugAus(flugwerte)) throw new Error('Der Schlag hat keine Ballwerte.'); bereite(s); liste.push(s); if (modus !== 'range') await setzeModus('range'); await waehle(liste.length - 1); $('rechts').hidden = false; schlage(); return { carry: s.flug.carry, gesamt: s.flug.gesamt, seite: s.flug.seite };
+  if (!flugAus(flugwerte)) throw new Error('Der Schlag hat keine Ballwerte.'); liste.push(s); try { await bereite(s); } catch (e) { liste.splice(liste.indexOf(s), 1); throw e; } if (modus !== 'range') await setzeModus('range'); $('rechts').hidden = false; await waehle(liste.indexOf(s), false, true); return { carry: s.flug.carry, gesamt: s.flug.gesamt, seite: s.flug.seite };
 }
 async function gibRohdaten(id, p, meta) {
-  const roh = lesePakete(typeof p.data === 'string' ? ausBase64(p.data) : new Uint8Array(p.data), p.acc, p.gyro); let s = id == null ? null : liste.find(x => x.fremd === id); const alt = s && { ...s };
-  if (s) { Object.assign(s, { roh, kal: meta.kal ?? null, nachgestellt: false, kalEigen: null, art: p.kind }); try { rechne(s); pruefeTempo(s); } catch (e) { Object.assign(s, alt, { unpassend: true }); meldung(`Der Schwung ließ sich nicht berechnen: ${e.message}`, 7); if (s === liste[nr]) zeigeWerte(); return null; } }
-  else { try { s = neu(roh, { quelle: 'sensor', art: p.kind, name: new Date().toLocaleTimeString('de-DE', UHR) + (p.kind === 'ohne' ? ', nicht gezählt' : ' Uhr'), ...meta }); } catch (e) { meldung(`Der Schwung ließ sich nicht berechnen: ${e.message}`, 7); return null; } }
-  gruppiere(); zeigeListe(); const i = liste.indexOf(s);
-  // Erst den Ball zu Ende fliegen lassen, dann den gemessenen Schwung in Zeitlupe
-  if (modus === 'range' && (i === nr || nr < 0 || p.kind === 'ohne')) { if (wahl.nach) { if (laeuft && !wartet) danach = i; else await zeigeSchwung(i); } else if (i === nr && wartet) await stelleHin(); } else if (i === nr) await waehle(i); return { ...s.r.werte, kalQuelle: s.r.kalQuelle };
+  const roh = lesePakete(typeof p.data === 'string' ? ausBase64(p.data) : new Uint8Array(p.data), p.acc, p.gyro), s = id == null ? null : liste.find(x => x.fremd === id), dazu = { roh, kal: meta.kal ?? null, nullpunkt: meta.nullpunkt ?? null, treffer: meta.treffer ?? null, nachgestellt: false, kalEigen: null, art: p.kind };
+  if (!s) {   // nicht gezählter Schwung: nur in die Liste, das Bild auf der Range läuft weiter
+    try { await neu(roh, { quelle: 'sensor', name: new Date().toLocaleTimeString('de-DE', UHR) + (p.kind === 'ohne' ? ', nicht gezählt' : ' Uhr'), ...meta, ...dazu, nurMitLage: p.kind === 'ohne' }); zeigeListe(); } catch (e) { if (p.kind !== 'ohne') meldung(`Der Schwung ließ sich nicht berechnen: ${e.message}`, 7); } return null;
+  }
+  let x; try { x = await rechner.loese(auftrag({ ...s, csv: null, ...dazu }), wahl.wer); pruefeTempo(s, x.r); } catch (e) { s.unpassend = true; meldung(`Der Schwung ließ sich nicht berechnen: ${e.message}`, 7); if (s === liste[nr]) zeigeWerte(); return null; }
+  // Erst den Ball zu Ende fliegen lassen, dann den gemessenen Schwung in Zeitlupe. Bis dahin bleibt der alte Verlauf, sonst spränge der Ball
+  s.fertig = { x, dazu }; const i = liste.indexOf(s), fliegt = i === nr && modus === 'range' && laeuft && !wartet; if (!fliegt) await bereite(s); zeigeListe();
+  if (i === nr) { if (fliegt) { if (wahl.nach) danach = i; } else if (modus === 'range') { if (wahl.nach) await zeigeSchwung(i); else await stelleHin(); } else await waehle(i); } return { ...x.r.werte, kalQuelle: x.r.kalQuelle };
 }
 async function zeigeSchwung(i) { danach = null; await waehle(i); await setzeModus('schwung', true); }
 function ausListe(l, roh = []) {
   if (!Array.isArray(l?.schlaege)) throw new Error('Das ist keine Schlagliste des Connectors.'); const neue = [], dateien = roh.map(d => ({ ...d, ...deuteName(d.name) })).filter(d => d.zeit);
-  for (const x of l.schlaege) { if (!x?.sensor || !flugAus(x.sensor)) continue; const zeit = new Date(x.zeit), d = dateien.find(d => !d.weg && passenderSchlag({ schlaege: l.schlaege }, d.zeit) === x); if (d) d.weg = true; neue.push({ id: naechste++, fremd: null, quelle: 'sensor', club: club(x.schlaeger ?? x.sensor.club), links: x.links ?? null, name: isNaN(zeit) ? 'Schlag' : zeit.toLocaleTimeString('de-DE', UHR) + ' Uhr', flugwerte: x.flug ?? x.sensor, werte: x.sensor, r10: x.r10 ?? null, nachgestellt: true, csv: d?.text ?? null, art: 'schlag', r: null }); }
-  if (!neue.length) throw new Error('In der Liste stehen keine Schläge.'); liste.push(...neue); return neue;
+  for (const x of l.schlaege) { if (!x?.sensor || !flugAus(x.sensor)) continue; const zeit = new Date(x.zeit), d = dateien.find(d => !d.weg && d.art !== 'ohne' && passenderSchlag({ schlaege: l.schlaege }, d.zeit) === x); if (d) d.weg = true; neue.push({ id: naechste++, fremd: null, quelle: 'sensor', club: club(x.schlaeger ?? x.sensor.club), links: x.links ?? null, name: isNaN(zeit) ? 'Schlag' : zeit.toLocaleTimeString('de-DE', UHR) + ' Uhr', flugwerte: x.flug ?? x.sensor, werte: x.sensor, r10: x.r10 ?? null, nachgestellt: true, csv: d?.text ?? null, art: 'schlag', r: null }); }
+  if (!neue.length) throw new Error('In der Liste stehen keine Schläge.'); liste.push(...neue);
+  const mit = neue.filter(s => s.csv); if (mit.length) rechner.proben(mit.map(s => ({ csv: s.csv, werte: s.werte, club: s.club, links: s.links ?? hand }))).then(l => l.forEach((p, i) => { mit[i].probe ??= p; })).catch(e => console.warn(e.message)); return neue;
 }
 const rangeEnde = s => s.r.zeiten.treffer + (s.flug ? s.flug.dauer + 2.2 : 1.5);
 function laufeRange(dt, s) {
-  if (!laeuft || wartet || s.leer) return; const alt = t; t += dt; if (alt < s.r.zeiten.treffer && t >= s.r.zeiten.treffer && s.flug) blitz = .6; if (t < rangeEnde(s)) return; laeuft = false; if (danach !== null) zeigeSchwung(danach); else stelleHin();
+  if (!laeuft || wartet || s.leer) return; const alt = t, z = s.r.zeiten;
+  // Der Ball ist in Wirklichkeit schon weg: Ausholen im Zeitraffer (0,4 s), zum Umkehrpunkt hin auf normales Tempo
+  t += dt * mische(Math.max(1, (z.oben - z.los) / .4), 1, glatt(mische(z.los, z.oben, .6), z.oben, t)); if (alt < s.r.zeiten.treffer && t >= s.r.zeiten.treffer && s.flug) blitz = .6; if (t < rangeEnde(s)) return; laeuft = false; const dann = danach, jetzt = nr;
+  // Ein neuer Schlag hat Vorrang, auch wenn er gerade erst gerechnet wird
+  derReihe(async () => { if (nr !== jetzt || laeuft || modus !== 'range') return; if (dann !== null) await zeigeSchwung(dann); else await stelleHin(); });
 }
 function rangeKamera(r, s) {
   const x = liste[nr], d = t - r.zeiten.treffer; if (wartet || !x?.flug || d < .12) return { ...RKAM, ziel: [RKAM.ziel[0] * s, ...RKAM.ziel.slice(1)] };
@@ -1362,7 +1481,7 @@ function rangeKamera(r, s) {
 const BALL0 = [0, .0213, 0];
 function maleRange(zeit, r, s) {
   const x = liste[nr], d = t - r.zeiten.treffer, fliegt = x?.flug && !wartet && d > 0, linien = [], baelle = [], unten = f => { const e = f.bahn.at(-1); return [e[0], .06, e[2]]; };
-  for (const o of liste.slice(-12)) if (o !== x && o.r && o.flug) { linien.push({ punkte: o.flug.bahn, farbe: [.8, .85, .9, .16], breite: 1.1, schritt: 8 }); baelle.push([unten(o.flug), [.75, .75, .72, 1]]); }
+  for (const o of liste.slice(-12)) if (o !== x && o.flug) { linien.push({ punkte: o.flug.bahn, farbe: [.8, .85, .9, .16], breite: 1.1, schritt: 8 }); baelle.push([unten(o.flug), [.75, .75, .72, 1]]); }
   if (x?.flug && (fliegt || wartet)) { const n = wartet ? 1e9 : Math.floor(d * 120) + 1, zug = f => n >= f.bahn.length ? f.bahn : [...f.bahn.slice(0, n), ballOrt(f, d)]; linien.push({ punkte: zug(x.flug), farbe: [2.4, 2.1, 1.3, wartet ? .55 : .95], breite: wartet ? 1.6 : 2.3, schritt: 3 }); if (x.flug10) { linien.push({ punkte: zug(x.flug10), farbe: [.16, .5, 2.4, .95], breite: 2.1, schritt: 3 }); baelle.push([fliegt ? ballOrt(x.flug10, d) : unten(x.flug10), [.25, .5, 1, 1]]); } if (wartet) baelle.push([unten(x.flug), [1, .82, .4, 1]]); }
   ansicht.zeichne({ t, zeit, range: true, zeige: { ...wahl.zeige, bahn: wahl.zeige.bahn && !wartet && !!x, hand: false, strobo: false, ebene: false, linie: false, geist: false }, ball: fliegt ? ballOrt(x.flug, d) : wartet || !x || x.flug ? BALL0 : [0, -5, 0], flugzeit: Math.max(0, Math.min(d, x?.flug?.flugzeit ?? 0)), linien, baelle, blitz: blitz * .22, laeuft });
 }
@@ -1389,8 +1508,8 @@ function bediene() {
   $('spiel').onclick = () => spiele(); $('vor').onclick = () => gehe(1); $('zurueck').onclick = () => gehe(-1); $('datei').onclick = () => $('feld').click(); $('feld').onchange = e => { ladeDateien([...e.target.files]); e.target.value = ''; };
   $('aufmehr').onclick = () => $('aufmehr').setAttribute('aria-expanded', $('mehr').classList.toggle('an')); $('auflinks').onclick = () => { $('links').classList.toggle('auf'); $('rechts').classList.remove('auf'); }; $('aufrechts').onclick = () => { $('rechts').classList.toggle('auf'); $('links').classList.remove('auf'); }; $('bild').addEventListener('pointerdown', () => { $('mehr').classList.remove('an'); $('aufmehr').setAttribute('aria-expanded', false); });
   for (const [k, [n]] of Object.entries(SCHLAEGER)) $('rclub').add(new Option(n, k)); $('rclub').value = 'I7'; $('rclub').onchange = e => waehleSchlaeger(e.target.value); $('test').onclick = () => Schwung3D.testschlag(); $('nochmal').onclick = () => schlage(); $('mrange').onclick = () => setzeModus('range'); $('mschwung').onclick = () => setzeModus('schwung', true); $('nachschwung').setAttribute('aria-pressed', wahl.nach); $('nachschwung').onclick = () => { wahl.nach = !wahl.nach; merke('nach', wahl.nach); $('nachschwung').setAttribute('aria-pressed', wahl.nach); };
-  const neuRechnen = async f => { const s = liste[nr]; if (!s) return; if (s.nachgestellt) { s.r = null; } const alt = { club: s.club, links: s.links }; f(s); try { if (s.nachgestellt) bereite(s); else rechne(s); await waehle(nr, true); } catch (e) { Object.assign(s, alt); rechne(s); meldung(e.message, 6); } };
-  $('wer').onchange = async e => { wahl.wer = e.target.value; merke('wer', wahl.wer); await ladeGolfer(); for (const s of liste) if (s.r) rechne(s); await setzeRuhe($('rclub').value); if (liste[nr]) await waehle(nr, true); }; $('club').onchange = e => neuRechnen(s => { s.club = e.target.value; }); $('hand').onchange = e => neuRechnen(s => { s.links = e.target.value ? e.target.value === 'l' : null; });
+  const neuRechnen = async f => { const s = liste[nr]; if (!s) return; const alt = { club: s.club, links: s.links }; f(s); try { await rechne(s); await waehle(liste.indexOf(s), true); } catch (e) { Object.assign(s, alt); await rechne(s); meldung(e.message, 6); } };
+  $('wer').onchange = async e => { wahl.wer = e.target.value; merke('wer', wahl.wer); await ladeGolfer(); for (const s of liste) if (s.r) s.veraltet = true; await setzeRuhe($('rclub').value); if (liste[nr]) await waehle(nr, true); }; $('club').onchange = e => neuRechnen(s => { s.club = e.target.value; }); $('hand').onchange = e => neuRechnen(s => { s.links = e.target.value ? e.target.value === 'l' : null; });
   $('foto').onclick = () => { male(performance.now() / 1000, aktuell().r, aktuell()); $('bild').toBlob(b => speichere(b, 'schwung.png')); }; $('export').onclick = () => { if (!liste[nr]) return; const r = liste[nr].r, n = v => v.map(x => x.toFixed(4)).join(','); speichere(new Blob(['zeit_s,phase,gemessen,kopf_links_m,kopf_oben_m,kopf_ziel_m,hand_links_m,hand_oben_m,hand_ziel_m,schaft_links,schaft_oben,schaft_ziel,tempo_m_s\n' + r.bilder.map(b => `${(b.t - r.zeiten.treffer).toFixed(4)},${PHASEN[b.phase]},${b.gemessen ? 1 : 0},${n(b.kopf)},${n(b.hand)},${n(b.schaft)},${b.tempo.toFixed(2)}`).join('\n')], { type: 'text/csv' }), 'schwungbahn.csv'); };
   const k = $('kurve'); let zieht = false; const setze = e => { const q = k.getBoundingClientRect(); t = grenze(K.zeit(e.clientX - q.left), K.von, K.bis); laeuft = false; knopfSpiel(); }; k.addEventListener('pointerdown', e => { zieht = true; k.setPointerCapture(e.pointerId); setze(e); }); k.addEventListener('pointermove', e => { zeigeSpitze(e); if (zieht) setze(e); }); for (const n of ['pointerup', 'pointercancel']) k.addEventListener(n, () => zieht = false); k.addEventListener('pointerleave', () => $('spitze').style.display = 'none');
   addEventListener('keydown', e => { if (e.target.matches('input,select') || e.ctrlKey || e.altKey || e.metaKey) return; if (e.code === 'Space') { if (e.target.matches('button')) return; e.preventDefault(); spiele(); } else if (e.key === 'ArrowRight') gehe(e.shiftKey ? 10 : 1); else if (e.key === 'ArrowLeft') gehe(e.shiftKey ? -10 : -1); else if (e.key === 't' && modus === 'range') Schwung3D.testschlag(); else if (e.key === 'r') setzeModus(modus === 'range' ? 'schwung' : 'range', true); else if (+e.key >= 1 && +e.key <= 6 && modus === 'schwung') setzeKamera(Object.keys(KAMERAS)[+e.key - 1]); else if (e.key === 'h') { document.body.classList.toggle('nurbild'); } });
@@ -1398,27 +1517,29 @@ function bediene() {
   addEventListener('resize', () => zeigeKurve()); $('bild').addEventListener('webglcontextlost', e => { e.preventDefault(); meldung('Die Grafikkarte hat die Ansicht beendet. Bitte die Seite neu laden.', 0); }); maus();
 }
 function speichere(b, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
-async function ladeGolfer() { for (const l of [false, true]) golferL[l] = await ansicht.golfer(wahl.wer, l); }
+async function ladeGolfer() { const w = wahl.wer; for (const l of [false, true]) (golferL[w] ??= {})[l] = await ansicht.golfer(w, l); await rechner.golfer(w, await holeDatei(`Golfer-${w}.bytes`)); }
 
 // ------------------------------------------------------------------ Schnittstelle für den Connector
 const ausBase64 = s => { const r = atob(s), b = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; };
+// Schlag, Rohdaten und Schlägerwahl nacheinander: Sie rechnen in einer anderen Spur und kämen sich sonst in die Quere
+let kette = Promise.resolve(); const derReihe = f => { const p = kette.then(f); kette = p.catch(() => {}); return p; };
 const Schwung3D = {
   bereit: null,
   // csv: Text der Rohdatei. meta: { name, club, links, werte, r10, kal, art }
-  async ladeCsv(csv, meta = {}) { await this.bereit; const s = neu(leseCsv(csv), meta); gruppiere(); await waehle(liste.indexOf(s)); return this.werte(); },
+  async ladeCsv(csv, meta = {}) { await this.bereit; const k = leseAngaben(csv), s = await neu(leseCsv(csv), { ...(k.schaft ? { kal: k, nullpunkt: k.nullpunkt, treffer: k.treffer } : {}), ...meta }); await gruppiere(); await waehle(liste.indexOf(s)); return this.werte(); },
   // proben: GolfSensor.raw mit data als Base64: { data, acc, gyro, kind }
-  async ladeProben(p, meta = {}) { await this.bereit; const s = neu(lesePakete(typeof p.data === 'string' ? ausBase64(p.data) : new Uint8Array(p.data), p.acc, p.gyro), { art: p.kind, ...meta }); gruppiere(); await waehle(liste.indexOf(s)); return this.werte(); },
+  async ladeProben(p, meta = {}) { await this.bereit; const s = await neu(lesePakete(typeof p.data === 'string' ? ausBase64(p.data) : new Uint8Array(p.data), p.acc, p.gyro), { art: p.kind, ...meta }); await gruppiere(); await waehle(liste.indexOf(s)); return this.werte(); },
   // ms je Bild bei n Bildern hintereinander, zum Prüfen der Grafikleistung
   // Schlag auf der Range. s: { id, club, links, quelle: 'sensor'|'r10'|'kamera'|'test', name, flug: Werte für den Ballflug (mph, Grad), werte: rohe Sensorwerte, r10 }
-  async schlag(s) { await this.bereit; return neuerSchlag(s); },
+  async schlag(s) { await this.bereit; return derReihe(() => neuerSchlag(s)); },
   // Rohdaten zu einem Schlag, der schon da ist. Ohne passende id entsteht ein eigener Schwung
-  async rohdaten(id, p, meta = {}) { await this.bereit; return gibRohdaten(id, p, meta); },
+  async rohdaten(id, p, meta = {}) { await this.bereit; return derReihe(() => gibRohdaten(id, p, meta)); },
   async r10(id, werte) { await this.bereit; const s = liste.find(x => x.fremd === id); if (!s) return; s.r10 = werte; s.flug10 = flugAus(werte); if (s === liste[nr]) zeigeWerte(); },
   // Bisherige Schläge: schlaege wie in sensor-schlaege.json, roh: [{ name, text }] aus sensor-rohdaten
   async frueher(schlaege, roh = []) { await this.bereit; ausListe({ schlaege }, roh); zeigeListe(); },
   testschlag(club = $('rclub').value) { const w = testschlag(club); return this.schlag({ club, quelle: 'test', name: 'Testschlag', flug: w, werte: w }); },
-  schlaeger: k => waehleSchlaeger(club(k)), modus: m => setzeModus(m, true),
-  stand: () => ({ modus, wartet, laeuft, t, anzahl: liste.length, nr, schlag: liste[nr] ? { club: liste[nr].club, quelle: liste[nr].quelle, nachgestellt: !!liste[nr].nachgestellt, carry: liste[nr].flug?.carry ?? null, gesamt: liste[nr].flug?.gesamt ?? null, carryR10: liste[nr].flug10?.carry ?? null } : null }),
+  async schlaeger(k, links) { await this.bereit; return derReihe(() => waehleSchlaeger(club(k), links ?? undefined)); }, modus: m => setzeModus(m, true),
+  stand: () => ({ modus, wartet, laeuft, t, anzahl: liste.length, nr, schlag: liste[nr] ? { club: liste[nr].club, quelle: liste[nr].quelle, nachgestellt: !!liste[nr].nachgestellt, liegtBereit: !!liste[nr].fertig, carry: liste[nr].flug?.carry ?? null, gesamt: liste[nr].flug?.gesamt ?? null, carryR10: liste[nr].flug10?.carry ?? null } : null }),
   // Läuft im festen Takt weiter, unabhängig von der Bildrate. Für Prüfungen
   async vorspulen(sekunden) { for (let i = 0, n = Math.round(sekunden * 60); i < n; i++) { schritt(1 / 60, performance.now(), i === n - 1); await 0; } return this.stand(); },
   messe(n = 60) { const gl = ansicht.gl, p = new Uint8Array(4), t0 = performance.now(); for (let i = 0; i < n; i++) { male(i, aktuell().r, aktuell()); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); } return (performance.now() - t0) / n; },
@@ -1429,7 +1550,7 @@ const Schwung3D = {
 };
 window.Schwung3D = Schwung3D;
 Schwung3D.bereit = (async () => {
-  bediene(); ansicht = new Ansicht($('bild'), holeDatei); if (frage.has('gras')) ansicht.gras = +frage.get('gras'); await ladeGolfer(); $('ladetext').textContent = 'Schwünge werden gerechnet …'; await atme(); imConnector = frage.has('connector'); document.body.classList.toggle('connector', imConnector); if (!frage.has('leer')) beispiele(); await setzeRuhe('I7'); if (frage.has('range')) await setzeModus('range'); else if (!liste.length) { await ansicht.setzeSchwung(ruhe.r, wahl.wer); t = ruhe.r.zeiten.start; setzeKamera('vorn', true); $('rechts').hidden = true; } if (liste.length) await waehle(grenze(+(frage.get('schwung') ?? 0), 0, liste.length - 1)); requestAnimationFrame(bild); $('lade').classList.add('weg');
+  bediene(); ansicht = new Ansicht($('bild'), holeDatei); if (frage.has('gras')) ansicht.gras = +frage.get('gras'); rechner = new Rechner((wer, links) => golferL[wer][links]); await ladeGolfer(); $('ladetext').textContent = 'Schwünge werden gerechnet …'; await atme(); imConnector = frage.has('connector'); document.body.classList.toggle('connector', imConnector); if (!frage.has('leer')) await beispiele(); await setzeRuhe('I7'); if (frage.has('range')) await setzeModus('range'); else if (!liste.length) { await ansicht.setzeSchwung(ruhe.r, wahl.wer); t = ruhe.r.zeiten.start; setzeKamera('vorn', true); $('rechts').hidden = true; } if (liste.length) await waehle(grenze(+(frage.get('schwung') ?? 0), 0, liste.length - 1)); requestAnimationFrame(bild); $('lade').classList.add('weg');
 })();
 Schwung3D.bereit.catch(e => { $('ladetext').textContent = e.message; console.error(e); });
 

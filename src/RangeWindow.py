@@ -128,8 +128,12 @@ class RangeWindow(QWidget):
         self.call("r10", shot_id, values)
 
     def raw(self, shot_id, raw):
+        details = raw.get("details") or {}
+        meta = {"club": self.clubs.currentData()}
+        if details:
+            meta.update(kal={key: details[key] for key in ("schaft", "ziel", "oben")}, nullpunkt=details["nullpunkt"], treffer=details["treffer"])
         self.call("rohdaten", shot_id, {"kind": raw["kind"], "acc": raw["acc"], "gyro": raw["gyro"],
-                                        "data": base64.b64encode(raw["data"]).decode("ascii")}, {"club": self.clubs.currentData()})
+                                        "data": base64.b64encode(raw["data"]).decode("ascii")}, meta)
 
     def load_earlier(self, model, folder):
         shots, raw = earlier(model, Path(folder) / FOLDER)

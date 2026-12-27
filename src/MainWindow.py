@@ -67,6 +67,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.settings = Settings(self.app_paths)
         self.phone_capture = None
         self.camera_shots_sent = set()
+        self.direction_clip = None  # Schlag, dessen Clip die Richtung zum wartenden Sensorschlag liefert
         self.__setup_pages()
         self.training_export_finished.connect(self.__training_export_finished)
         self.phone_timer = QTimer(self)
@@ -80,6 +81,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Handy", text))
         self.shots_page.log.connect(self.phone_log)
         self.sensor_page.log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Golfsensor", text))
+        self.sensor_page.camera_wanted = self.__camera_wanted
         self.sensor_page.simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.gspro_connection.club_selected.connect(self.sensor_page.club_selected)
         for signal in (self.gspro_connection.club_selected, self.gspro_connection.connected_to_gspro,
@@ -426,9 +428,46 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_play_status.setText("\n".join(lines) or "Kein Handy verbunden")
 
     @Slot(str, str, object)
+    def __direction_cameras(self, club):
+        """Kameras, die für diesen Schläger Richtung und Schlagfläche sicher genug messen."""
+        ready = [status.get("role") for status in self.phone_capture.phone_details()] if self.phone_capture else []
+        return [cam for cam in ready if camera_shot.direction_usable(self.shots_page.model.info(cam).get("ziele", {}), club)]
+
+    def __camera_wanted(self, club):
+        """Der Sensor hat einen Schlag: Liefert gleich eine Kamera die Richtung dazu?"""
+        self.direction_clip = None
+        if not self.__direction_cameras(club):
+            return False
+        if self.phone_capture.trigger_source == "camera":  # das Handy hat schon selbst ausgelöst
+            return True
+        try:
+            self.direction_clip = self.phone_capture.trigger_sensor(club)
+        except (OSError, ValueError):
+            logging.exception("Clip zum Sensorschlag konnte nicht angefordert werden")
+        return self.direction_clip is not None
+
+    def __sensor_direction(self, folder, cam, result):
+        """Gehört der Clip zu einem Sensorschlag, der auf seine Richtung wartet? Dann fliegt der Ball jetzt."""
+        held, name = self.sensor_page.held, os.path.basename(folder)
+        if held is None or cam not in self.__direction_cameras(held["club"]):
+            return False
+        if self.phone_capture.trigger_source == "camera":
+            if not name.startswith("camera-") or camera_shot.too_late(
+                    read_json(os.path.join(folder, "shot.json"), {}), read_json(os.path.join(folder, f"{cam}.json"), {})):
+                return False
+        elif name != self.direction_clip:
+            return False
+        shot = {**effective_shot(folder), "schlaeger": held["club"]}
+        guess = self.shots_page.model.predict(shot, result) if result and not result.get("fehler") else {}
+        values = camera_shot.with_direction(held["values"], held["sensor"], guess)
+        self.sensor_page.camera_done(values, "die Kamera hat den Ball nicht erkannt")
+        return True
+
     def forward_camera_shot(self, folder, cam, result):
         """Neuer, ausgewerteter Clip: im Kameramodus als Schlag an den Simulator, sonst nichts."""
         name = os.path.basename(folder)
+        if self.__sensor_direction(folder, cam, result):
+            return
         if not self.__camera_plays() or not name.startswith("camera-") or name in self.camera_shots_sent:
             return
         shot, simulator_club = effective_shot(folder), self.__simulator_club()

@@ -158,6 +158,7 @@ class PhoneCapture:
         self.previews = {}
         self.phone_status = {}
         self.camera_shots = {}
+        self.sensor_clip = self.r10_clip = None  # (Zeit, Schlag) des letzten vom Golfsensor oder R10 angeforderten Clips
         self.lock = threading.Lock()
         self.upload_slots = threading.BoundedSemaphore(4)
         self.phones = {}
@@ -302,27 +303,50 @@ class PhoneCapture:
         if self.trigger_source == "legacy" and self.ball_type != "original":
             self.notify("R10-Schlag nicht gespeichert: Luftball eingestellt")
             return None
+        reference = self.r10_reference(ball_data, raw_metrics)
+        with self.lock:
+            clip, self.sensor_clip = self.sensor_clip, None
+            if clip and time.monotonic() - clip[0] <= 12:  # Der Golfsensor war schneller, sein Clip bekommt die R10-Werte
+                path = self.root / clip[1] / "shot.json"
+                shot = json.loads(path.read_text(encoding="utf-8"))
+                write_json(path, {**shot, **reference, "club": shot.get("club") or reference["club"], "reference_match": "sensor_triggered_clip"})
+                self.notify(f"R10-Werte an Sensorschlag {clip[1][-8:]} angehängt")
+                return clip[1]
+        shot_id = self.request_clip("R10-Schlag", 6.0, {"source": "garmin_r10", "reference_match": "r10_triggered_clip", **reference})
+        self.r10_clip = shot_id and (time.monotonic(), shot_id)
+        return shot_id
+
+    def trigger_sensor(self, club):
+        """Der Golfsensor hat einen Schlag erkannt: kurzen Clip holen, er liefert die Richtung. Rückgabe: Schlag oder None."""
+        if self.trigger_source == "camera":
+            return None
+        clip, self.r10_clip = self.r10_clip, None
+        if clip and time.monotonic() - clip[0] <= 3:  # Der R10 war schneller
+            return clip[1]
+        shot_id = self.request_clip("Sensorschlag", 2.5, {"source": "golf_sensor", "club": self.current_club() or club, "reference": None})
+        self.sensor_clip = shot_id and (time.monotonic(), shot_id)
+        return shot_id
+
+    def request_clip(self, name, before, details):
+        # Die Kennung beginnt immer mit r10-, etwas anderes nimmt die Kamera-App nicht an
         shot_id = f"r10-{secrets.token_hex(16)}"
         with self.lock:
             phones = [phone for phone, (_, ready) in self.phones.items() if ready]
             if not phones:
-                self.notify("R10-Schlag nicht gespeichert: kein Handy aufnahmebereit")
+                self.notify(f"{name} nicht gespeichert: kein Handy aufnahmebereit")
                 return None
             folder = self.root / shot_id
             folder.mkdir()
             write_json(folder / "shot.json", {
-                "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type,
-                "source": "garmin_r10", "reference_match": "r10_triggered_clip",
-                **self.r10_reference(ball_data, raw_metrics),
-            })
-            message = {"type": "trigger", "shot_id": shot_id, "pre": 6.0, "post": 0.5,
+                "schema": 1, "id": shot_id, "received_at": utc_now(), "ball_type": self.ball_type, **details})
+            message = {"type": "trigger", "shot_id": shot_id, "pre": before, "post": 0.5,
                        "delay": 0.0, "upload_port": self.upload.server_port}
             for phone in phones:
                 try:
                     self.send(phone, message)
                 except OSError:
                     self.phones.pop(phone, None)
-        self.notify(f"R10-Schlag {shot_id[-8:]}: Clip bei {len(phones)} Handy(s) angefordert")
+        self.notify(f"{name} {shot_id[-8:]}: Clip bei {len(phones)} Handy(s) angefordert")
         return shot_id
 
     def r10_reference(self, ball_data, raw_metrics):

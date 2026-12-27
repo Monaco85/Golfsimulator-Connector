@@ -24,6 +24,7 @@ except ImportError:
 
 GREEN, YELLOW = "#7FD49B", "#F0C062"
 SHOT_VALUES = ("club_speed", "speed", "vla", "hla")
+CAMERA_MS = 8000  # so lange wartet ein Schlag auf die Richtung der Kamera
 RAW_SECONDS = 60  # so lange nach dem Schlag gehören Rohdaten noch zu ihm
 
 
@@ -81,6 +82,13 @@ class SensorPage(QWidget):
 
         self.range_id, self.range_at = 0, None  # letzter Sensorschlag und wann er kam
         self.single_r10 = None  # R10-Schlag, zu dem der Sensor noch nichts gemeldet hat
+        # Nimmt den Schläger, fordert einen Clip an und sagt, ob eine Kamera gleich die Richtung liefert
+        self.camera_wanted = lambda club: False
+        self.held = None  # Schlag, der noch auf die Kamera wartet
+        self.camera_timer = QTimer(self, singleShot=True, interval=CAMERA_MS)
+        self.camera_timer.timeout.connect(lambda: self.camera_done(None, "die Kamera war zu langsam"))
+        self.table_timer = QTimer(self, singleShot=True, interval=200)
+        self.table_timer.timeout.connect(self.refresh)
         self.sensor_club = None, None  # fest eingestellter Schläger und der, mit dem der Sensor rechnet
 
         self.enabled = QCheckBox("Golfsensor verbinden")
@@ -92,6 +100,11 @@ class SensorPage(QWidget):
         self.status = QLabel(wordWrap=True)
         self.sound = QCheckBox("Ton bei „Bereit“")
         self.sound.setChecked(settings.sensor_sound)
+        self.camera = QCheckBox("Richtung von der Kamera")
+        self.camera.setChecked(settings.sensor_camera)
+        self.camera.setToolTip("Wenn der Sensor spielt: Tempo und Spin misst der Sensor, Richtung und Schlagfläche das Handy. "
+                               "Der Ball fliegt dadurch einige Sekunden später.\nDafür muss die Kamera Richtung und Schlagfläche "
+                               "mit diesem Schläger schon gelernt haben (Seite „Schläge“, Knopf „Neu lernen“).")
         self.ready = QLabel(alignment=Qt.AlignCenter)
         self.last = QLabel(wordWrap=True)
         self.last.setStyleSheet(f"color: {SOFT}")
@@ -99,6 +112,7 @@ class SensorPage(QWidget):
         row.addWidget(self.enabled)
         row.addWidget(self.mode)
         row.addWidget(self.sound)
+        row.addWidget(self.camera)
         row.addWidget(self.status, 1)
         self.search = QPushButton("Neu suchen")
         self.search.clicked.connect(lambda: self.sensor and self.sensor.search_wanted.emit())
@@ -178,6 +192,7 @@ class SensorPage(QWidget):
 
         self.enabled.toggled.connect(self.settings_changed)
         self.sound.toggled.connect(self.settings_changed)
+        self.camera.toggled.connect(self.settings_changed)
         self.mode.currentIndexChanged.connect(self.settings_changed)
         self.refresh()
         self.start()
@@ -190,7 +205,6 @@ class SensorPage(QWidget):
         table.setShowGrid(False)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.NoSelection)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         return table
 
     # ------------------------------------------------------------------ Verbindung
@@ -199,6 +213,7 @@ class SensorPage(QWidget):
         self.settings.sensor_enabled = self.enabled.isChecked()
         self.settings.sensor_mode = self.mode.currentData()
         self.settings.sensor_sound = self.sound.isChecked()
+        self.settings.sensor_camera = self.camera.isChecked()
         self.settings.save()
         self.start()
 
@@ -401,9 +416,13 @@ class SensorPage(QWidget):
         if self.sensor is None or self.club == "PT":
             return
         club = sensor.get("club") or self.club
+        if self.held:
+            self.camera_done(None, "der nächste Schlag ist schon da")
         early = self.model.sensor_shot(sensor, club)
         values = self.model.correct(sensor, club)
-        self.show_on_range(sensor, club, values, early)
+        self.range_id, self.range_at, self.single_r10 = self.range_id + 1, monotonic(), None
+        held = {"sensor": sensor, "club": club, "values": values, "id": str(self.range_id),
+                "r10": early[0]["r10"] if early and early[0] else None}
         text = (f"Schläger {values['club_speed']:.0f} mph, Ball {values['speed']:.0f} mph, "
                 f"Abflug {values['vla']:.1f}°, Richtung {values['hla']:.1f}°")
         if sensor["saturated"]:
@@ -412,18 +431,37 @@ class SensorPage(QWidget):
             text += f" · {sensor['saturated_ms']:.0f} ms am Anschlag"
         if sensor["no_ball"]:
             text += " · ohne Stoß erkannt"
-        if self.plays():
-            self.simulator_shot.emit(to_ball_data(values, self.club))
-        elif not early:
+        if self.plays() and self.settings.sensor_camera and self.camera_wanted(club):
+            self.held = held
+            self.camera_timer.start()
+            text += " · wartet auf die Richtung der Kamera"
+        else:
+            self.play(held)
+        if not self.plays() and not early:
             text += " · wartet auf den R10"
         self.report(text)
         if early:
             self.paired(*early)
 
-    def show_on_range(self, sensor, club, values, early):
-        self.range_id, self.range_at, self.single_r10 = self.range_id + 1, monotonic(), None
-        self.range_shot.emit({"id": str(self.range_id), "club": club, "links": self.left(), "quelle": "sensor", "flug": values,
-                              "werte": sensor, "r10": early[0]["r10"] if early and early[0] else None})
+    def play(self, shot):
+        self.range_shot.emit({"id": shot["id"], "club": shot["club"], "links": self.left(), "quelle": "sensor", "flug": shot["values"],
+                              "werte": shot["sensor"], "r10": shot["r10"]})
+        if self.plays():
+            self.simulator_shot.emit(to_ball_data(shot["values"], self.club))
+        if shot.get("raw"):
+            self.range_raw.emit(shot["id"], shot["raw"])
+
+    def camera_done(self, values, reason=""):
+        """Die Kamera hat gemessen (values: alle Werte mit ihrer Richtung) oder kann es nicht: Jetzt fliegt der Ball."""
+        shot, self.held = self.held, None
+        self.camera_timer.stop()
+        if shot is None:
+            return
+        if values:
+            shot["values"] = values
+        self.report(f"Richtung {values['hla']:.1f}°, Schlagfläche {values['face_to_target']:.1f}° von der Kamera" if values else
+                    f"Richtung vom Sensor, {reason}")
+        self.play(shot)
 
     def show_single_r10(self, shot):
         """Der Sensor hat zu diesem R10-Schlag nichts gemeldet: Dann zeigt die Range ihn allein."""
@@ -452,7 +490,10 @@ class SensorPage(QWidget):
             shot, message = self.model.r10_shot(vars(ball_data), club)
             self.paired(shot, message)
         if shot:
-            self.range_r10.emit(str(self.range_id), shot["r10"])
+            if self.held:
+                self.held["r10"] = shot["r10"]
+            else:
+                self.range_r10.emit(str(self.range_id), shot["r10"])
             return
         values = {key: number(getattr(ball_data, key, None)) for key in TARGETS}
         self.single_r10 = single = {"id": None, "club": club, "links": self.left(), "quelle": "r10", "flug": values}
@@ -465,7 +506,7 @@ class SensorPage(QWidget):
     def paired(self, shot, message):
         self.report(message if shot is None or shot["hinweis"] else
                     f"R10-Werte zugeordnet, {sum(s['lernen'] for s in self.model.shots)} Schläge zum Lernen")
-        self.refresh()
+        self.table_timer.start()
 
     def swing_missed(self, reason):
         if self.sensor is not None and not self.update_text:
@@ -474,7 +515,10 @@ class SensorPage(QWidget):
     def save_swing(self, raw):
         # Rohdaten kommen einige Sekunden nach dem Schlag und nur zum letzten Schwung
         own = raw["kind"] == "schlag" and self.range_at is not None and monotonic() - self.range_at < RAW_SECONDS
-        self.range_raw.emit(str(self.range_id) if own else None, raw)
+        if own and self.held:
+            self.held["raw"] = raw  # die Range kennt den Schlag erst, wenn die Kamera fertig ist
+        else:
+            self.range_raw.emit(str(self.range_id) if own else None, raw)
         if own:
             self.range_at = None
         try:
@@ -507,6 +551,8 @@ class SensorPage(QWidget):
 
     def refresh(self):
         self.filling = True
+        for table in (self.goals, self.shots):
+            table.setUpdatesEnabled(False)
         self.goals.setRowCount(len(TARGETS))
         for row, (key, (name, unit, _)) in enumerate(TARGETS.items()):
             goal, digits = self.model.targets[key], 0 if unit == "rpm" else 1
@@ -533,4 +579,8 @@ class SensorPage(QWidget):
                 cells.append(f"{shot['sensor'][key]:.1f} → {learned[key]:.1f} | " + ("–" if truth is None else f"{truth:.1f}"))
             for column, value in enumerate((*cells, f"{shot['verzug']:.1f} s", shot["hinweis"]), 1):
                 self.shots.setItem(row, column, QTableWidgetItem(value))
+        # Einmal am Ende: Passt Qt die Breiten bei jeder Zelle an, steht das ganze Programm fast eine Sekunde
+        for table in (self.goals, self.shots):
+            table.resizeColumnsToContents()
+            table.setUpdatesEnabled(True)
         self.filling = False

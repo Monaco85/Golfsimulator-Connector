@@ -72,3 +72,11 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Sind die Rohdaten des Golfsensors da und liegt der Ball, zeigt die Driving Range den gemessenen **Schwung in 3D** in Zeitlupe. Ohne Rohdaten schwingt die Figur passend zu den Schlagwerten, das steht dann dabei.
 - Ohne verbundenen Simulator wählt man den Schläger direkt auf der Driving Range, und er geht auch an den Golfsensor. Testschläge gehen nie an den Simulator.
 - Die Driving Range startet jetzt auch auf PCs, auf denen „WebGL2 ist hier nicht verfügbar“ stand, weil die Grafikkarte vorsorglich gesperrt war. Klappt es trotzdem nicht, nennt die Meldung die Grafikkarte.
+
+## 27. Dezember 2026
+
+- **Neue Firmware für den Golfsensor:** „Bereit“ kommt schon nach 0,2 statt 0,5 Sekunden und verträgt eine leicht unruhige Hand. Die Rohdaten reichen 3,4 statt 2,5 Sekunden zurück und enthalten die Kalibrierung. Die falsche Meldung „Kein Treffer erkannt“ am höchsten Punkt des Schwungs entfällt.
+- **Driving Range ohne Ruckeln:** Schwünge werden neben der Anzeige gerechnet. Der gemessene Schwung erscheint, sobald der Ball liegt. Auch die Schlagliste auf der Seite **Sensor** hält das Programm bei einem R10-Schlag nicht mehr auf.
+- **Schwungfigur berichtigt:** Sie schwang teilweise hinter dem Rücken, weil die Einbaulage des Sensors für jeden Schwung neu geschätzt wurde und der Treffmoment daneben lag. Die neue Firmware schickt die Einbaulage mit. Ohne sie wird sie aus allen Schwüngen gemeinsam bestimmt.
+- Neuer Haken **Richtung von der Kamera** auf der Seite **Sensor**, ab Werk an: Spielt der Sensor, kommen Startrichtung und Schlagfläche vom Handy, Tempo und Spin vom Sensor. Der Ball fliegt dadurch einige Sekunden später. Das gilt nur, wenn die Kamera beide Werte für den Schläger „brauchbar“ gelernt hat. Kommt nach 8 Sekunden nichts, fliegt der Ball mit den Werten des Sensors.
+- Klare Fehltreffer (Spinachse am Anschlag des R10, mehr als 12° zur Seite oder fast kein Abflugwinkel) zählen beim Golfsensor nicht mehr zum Lernen. Bisher gelernte werden einmal abgewählt und lassen sich wieder anhaken.

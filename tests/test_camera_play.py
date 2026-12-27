@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
-from src.camera_shot import CLUB, FLIGHT, missing, simulator_values, too_late
+from src.camera_shot import CLUB, FLIGHT, direction_usable, missing, simulator_values, too_late, with_direction
 from src.phone_capture import PhoneCapture
 from src.shot_model import TARGETS, ShotModel
 from test_shot_lab import make_shot
@@ -71,6 +71,17 @@ class DecisionTest(unittest.TestCase):
         self.assertIn("zu spät", too_late(at(300), at(1), now))
         self.assertIn("nicht rechtzeitig", too_late(at(1), at(1), now))
         self.assertIn("unbekannt", too_late({}, at(1), now))
+
+    def test_direction_replaces_only_what_the_camera_sees(self):
+        values = {"club_speed": 75, "speed": 100, "vla": 20, "hla": 6, "total_spin": 6000, "spin_axis": 9, "path": 3, "face_to_target": 7, "angle_of_attack": -4}
+        sensor = {"dyn_loft": 26, "angle_of_attack": -4}
+        shot = with_direction(values, sensor, {"hla": -1.5, "face_to_target": -3, "speed": 80, "path": 9})
+        self.assertEqual({key: shot[key] for key in values if shot[key] != values[key]}, {"hla": -1.5, "face_to_target": -3, "spin_axis": shot["spin_axis"]})
+        self.assertTrue(-13 < shot["spin_axis"] < -8, shot)  # Fläche links der Bahn: Kurve nach links
+        self.assertIsNone(with_direction(values, sensor, {"hla": 1}))
+        self.assertTrue(direction_usable(goals(speed={"urteil": "Tendenz"}, face_to_target={}), "I7"))
+        self.assertFalse(direction_usable(goals(hla={"urteil": "Tendenz"}), "I7"))
+        self.assertFalse(direction_usable(goals(), "DR"))
 
     def test_model_remembers_its_clubs(self):
         rows = [(f"s{i}", {"schlaeger": "I7" if i % 2 else "DR", "r10": {"club_speed": 70 + i}},

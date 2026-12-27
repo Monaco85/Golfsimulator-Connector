@@ -3,6 +3,7 @@
 Gesendet werden nur Werte, die das Modell als "brauchbar" einstuft und für deren Schläger es gelernt hat.
 Fehlt einer der vier Flugwerte, geht der Schlag nicht raus: Ohne Spin zum Beispiel flöge der Ball falsch.
 """
+import math
 from datetime import datetime, timezone
 
 from src.shot_model import TARGETS
@@ -40,6 +41,24 @@ def simulator_values(guess, goals, club):
     values.update({key: guess[key] if complete else 0 for key in CLUB})
     values["spin_axis"] = 0  # lernt das Modell nicht, der Ball fliegt ohne Kurve
     return values, None
+
+
+def direction_usable(goals, club):
+    """Kennt das Modell für diesen Schläger Richtung und Schlagfläche gut genug?"""
+    return all(usable(goals, key, club) for key in ("hla", "face_to_target"))
+
+
+def with_direction(values, sensor, guess):
+    """Werte des Golfsensors mit Startrichtung und Schlagfläche der Kamera, None ohne Kamerawerte.
+
+    Der Sensor misst Tempo und Spin gut. Seine Richtung hängt aber davon ab, wie genau die Schlagfläche beim Ansprechen
+    zum Ziel zeigte, die Kamera sieht dagegen den Ball. Die Spinachse folgt aus der Fläche gegenüber der Bahn, gerechnet
+    wie in schaetzeBall der Firmware. Verglichen mit dem R10 halbiert das ihren Fehler."""
+    if any(key not in guess for key in ("hla", "face_to_target")):
+        return None
+    loft, attack = sensor["dyn_loft"], sensor["angle_of_attack"]
+    axis = math.degrees(math.atan2((guess["face_to_target"] - values["path"]) * math.cos(math.radians(loft)), max(loft - attack, 1)))
+    return {**values, "hla": guess["hla"], "face_to_target": guess["face_to_target"], "spin_axis": round(min(max(axis, -45), 45), 1)}
 
 
 def too_late(shot, clip, now=None):

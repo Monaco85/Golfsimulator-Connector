@@ -48,6 +48,22 @@ def number(data, key):
     return float(value) if type(value) in (int, float) and math.isfinite(value) else None
 
 
+def vector(data, key):
+    value = data.get(key)
+    return [float(v) for v in value] if isinstance(value, list) and len(value) == 3 and all(
+        type(v) in (int, float) and math.isfinite(v) for v in value) else None
+
+
+def raw_details(message, count):
+    """Einbaulage, Gyro-Nullpunkt und Treffer zu den Rohdaten, damit die Driving Range so rechnet wie der Sensor. Leer bei alter Firmware."""
+    details = {name: vector(message, key) for name, key in
+               (("schaft", "Shaft"), ("ziel", "Target"), ("oben", "Up"), ("nullpunkt", "Zero"))}
+    if None in details.values() or not any(details["schaft"]):
+        return {}
+    hit = message.get("Hit")
+    return {**details, "treffer": hit if type(hit) is int and 0 < hit < count else None}
+
+
 def read_shot(message):
     """Open-Connect-Nachricht -> Messwerte des Sensors in den Namen des Connectors. None: kein Schlag."""
     options = message.get("ShotDataOptions")
@@ -369,7 +385,8 @@ class GolfSensor(QObject):
             if message.get("Kind") == "ohne":
                 self.missed.emit(str(message.get("Text") or "Grund unbekannt"))
             if type(message.get("Id")) is int and type(count) is int and 0 < count <= MAX_RAW and acc and gyro:
-                self.swing = {"id": message["Id"], "count": count, "kind": message.get("Kind"), "acc": acc, "gyro": gyro, "data": b""}
+                self.swing = {"id": message["Id"], "count": count, "kind": message.get("Kind"), "acc": acc, "gyro": gyro, "data": b"",
+                              "details": raw_details(message, count)}
                 self.raw_tries = 0
                 self.request_raw()
             return

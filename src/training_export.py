@@ -73,7 +73,7 @@ def export_training_data(source, destination):
             videos.append({"role": role, "video": relative.as_posix(), "metadata": metadata})
 
         reasons = []
-        if not misshit and shot.get("source") not in {"garmin_r10", "camera_takeaway"}:
+        if not misshit and shot.get("source") not in {"garmin_r10", "golf_sensor", "camera_takeaway"}:
             reasons.append("test_or_unconfirmed_source")
         if not misshit and ball_type != "original":
             reasons.append("not_original_ball")

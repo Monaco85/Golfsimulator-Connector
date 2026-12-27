@@ -21,7 +21,7 @@ from src.shot_analysis import (current_measurement, find_ball, frames, live_chec
 from src.shot_model import LOFTS, TARGETS, ShotModel, effective_shot, shot_folders, update_annotation
 from src.VideoView import VideoView
 
-TRIGGERS = {"garmin_r10": "R10", "camera_takeaway": "Kamera", "camera": "Kamera", "test": "Test"}
+TRIGGERS = {"garmin_r10": "R10", "golf_sensor": "Sensor", "camera_takeaway": "Kamera", "camera": "Kamera", "test": "Test"}
 TABLE_TARGETS = {"club_speed": "Schläger mph", "speed": "Ball mph", "vla": "Abflug °", "hla": "Richtung °"}
 GREEN, YELLOW, RED = "#7FD49B", "#F0C062", "#FF8F7E"
 

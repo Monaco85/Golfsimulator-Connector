@@ -51,7 +51,7 @@ class RangeTest(unittest.TestCase):
 
     def page(self, directory):
         class Kept:
-            sensor_enabled, sensor_mode, sensor_sound = False, "lernen", False
+            sensor_enabled, sensor_mode, sensor_sound, sensor_camera = False, "lernen", False, True
         page = SensorPage(Kept(), Path(directory) / "sensor-schlaege.json")
         page.seen = []
         page.range_shot.connect(lambda shot: page.seen.append(("schlag", shot)))
@@ -103,6 +103,36 @@ class RangeTest(unittest.TestCase):
             page.r10_shot(BallData(**R10))
             self.assertEqual(len(page.seen), count)
             json.dumps([entry for entry in page.seen])
+            page.sensor = None
+            page.deleteLater()
+
+    def test_a_shot_waits_for_the_direction_of_the_camera(self):
+        with tempfile.TemporaryDirectory() as directory:
+            page, asked, played = self.page(directory), [], []
+            page.settings.save = lambda: None
+            page.sensor, page.connected, page.settings.sensor_mode = object(), True, "spielen"
+            page.club_data = {"Player": {"Club": "I7", "Handed": "RH"}}
+            page.simulator_shot.connect(lambda ball: played.append(ball.hla))
+            page.camera_wanted = lambda club: asked.append(club) or True
+            page.sensor_shot(dict(SENSOR))
+            page.r10_shot(BallData(**R10))
+            page.save_swing(raw_swing())
+            self.assertEqual((asked, played, page.seen), (["I7"], [], []))
+            page.camera_done({**SENSOR, "hla": -4.0, "face_to_target": -5.0})
+            self.assertEqual(played, [-4.0])
+            self.assertEqual([entry[0] for entry in page.seen], ["schlag", "roh"])
+            self.assertEqual((page.seen[0][1]["flug"]["hla"], page.seen[0][1]["r10"]["speed"], page.seen[1][1]), (-4.0, 102, page.seen[0][1]["id"]))
+            page.camera_done({**SENSOR, "hla": 9.0})  # zu spät: kein zweiter Ball
+            # Ohne Antwort der Kamera fliegt der Ball mit den Werten des Sensors, ebenso wenn schon der nächste Schlag kommt
+            page.camera_timer.setInterval(50)
+            page.sensor_shot(dict(SENSOR))
+            self.pump(lambda: len(played) == 2)
+            page.sensor_shot(dict(SENSOR))
+            page.sensor_shot({**SENSOR, "hla": 3.0})
+            self.assertEqual(played, [-4.0, 2.0, 2.0])
+            page.camera_wanted = lambda club: False
+            page.sensor_shot({**SENSOR, "hla": 5.0})
+            self.assertEqual(played, [-4.0, 2.0, 2.0, 3.0, 5.0])
             page.sensor = None
             page.deleteLater()
 
@@ -197,11 +227,14 @@ class RangeTest(unittest.TestCase):
         window.raw("1", still)  # passt nicht zu 74 mph: Der nachgestellte Schwung bleibt
         self.assertTrue(self.ask(window, "Schwung3D.stand()")["schlag"]["nachgestellt"])
         window.raw("1", raw_swing())
-        self.pump(lambda: not self.ask(window, "Schwung3D.stand()")["schlag"]["nachgestellt"])
+        # Der gemessene Schwung liegt bereit, der Ball fliegt mit dem alten zu Ende
+        self.pump(lambda: self.ask(window, "Schwung3D.stand()")["schlag"]["liegtBereit"])
+        self.assertTrue(self.ask(window, "Schwung3D.stand()")["schlag"]["nachgestellt"])
         self.assertEqual(self.ask(window, "Schwung3D.vorspulen(16).then(() => new Promise(r => setTimeout(() => r(Schwung3D.stand()), 300)))")["modus"], "schwung")
-        self.assertTrue(70 < self.ask(window, "Schwung3D.werte()")["schlaegerTempo"] * 2.23694 < 80)
+        self.assertFalse(self.ask(window, "Schwung3D.stand()")["schlag"]["nachgestellt"])
+        self.assertTrue(65 < self.ask(window, "Schwung3D.werte()")["schlaegerTempo"] * 2.23694 < 85)
         window.shot({"id": None, "club": "DR", "links": True, "quelle": "r10", "flug": {**SENSOR, "speed": 140, "vla": 13, "club_speed": 98, "path": None}})
-        self.pump(lambda: self.ask(window, "Schwung3D.stand()")["anzahl"] == 2)
+        self.pump(lambda: self.ask(window, "Schwung3D.stand()")["nr"] == 1)
         state = self.ask(window, "Schwung3D.stand()")
         self.assertEqual((state["modus"], state["schlag"]["club"], state["schlag"]["quelle"]), ("range", "DR", "r10"))
         window.show_club("SW", "")

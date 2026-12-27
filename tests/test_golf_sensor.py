@@ -22,7 +22,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
 from src import golf_sensor
-from src.golf_sensor import SERVICE, GolfSensor, firmware_time, read_firmware, read_shot, split_messages
+from src.golf_sensor import SERVICE, GolfSensor, firmware_time, read_firmware, raw_details, read_shot, split_messages
 from src.sensor_model import EARLY_SECONDS, MATCH_SECONDS, MIN_SHOTS, SensorModel
 from src.sensor_raw import FOLDER, KEEP, pack, save_raw
 
@@ -251,7 +251,38 @@ class SensorModelTest(unittest.TestCase):
         self.assertIsNone(shot["r10"]["path"])
 
 
+    def test_mishits_are_not_learned(self):
+        model, rng = self.model(), np.random.default_rng(6)
+        sensor, r10 = swing(rng)
+        good = {**r10, "spin_axis": 5.0, "hla": 2.0, "vla": 25.0}
+        for changes, note in (({}, ""), ({"spin_axis": -30.0}, "Fehltreffer"), ({"hla": -16.5}, "Fehltreffer"), ({"vla": 0.4}, "Fehltreffer")):
+            model.sensor_shot(sensor, "I7")
+            shot, _ = model.r10_shot({**good, **changes}, "I7")
+            self.assertEqual((shot["lernen"], shot["hinweis"]), (not note, note))
+        # Früher gelernte Fehltreffer fallen beim ersten Laden heraus. Wer sie danach wieder anhakt, behält sie
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        for shot in data["schlaege"]:
+            shot.update(lernen=True, hinweis="")
+        self.path.write_text(json.dumps({**data, "version": 1}), encoding="utf-8")
+        model = self.model()
+        self.assertEqual([s["lernen"] for s in model.shots], [True, False, False, False])
+        model.set_training(None, True)
+        self.assertEqual([s["lernen"] for s in self.model().shots], [True] * 4)
+
+
 class MessageTest(unittest.TestCase):
+    def test_raw_data_know_the_calibration(self):
+        message = {"Hit": 3100, "Shaft": [0, -1, 0], "Target": [1, 0, 0], "Up": [0, -0.78, 0.62], "Zero": [0.05, 0.09, -0.01]}
+        self.assertEqual(raw_details(message, 3400), {"schaft": [0, -1, 0], "ziel": [1, 0, 0], "oben": [0, -0.78, 0.62],
+                                                      "nullpunkt": [0.05, 0.09, -0.01], "treffer": 3100})
+        self.assertIsNone(raw_details({**message, "Hit": -1}, 3400)["treffer"])
+        for broken in ({}, {**message, "Shaft": [0, 0, 0]}, {**message, "Up": [0, "x", 0]}, {**message, "Zero": [1, 2]}):
+            self.assertEqual(raw_details(broken, 3400), {})
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {"kind": "schlag", "acc": 1, "gyro": 1, "data": bytes(14), "details": raw_details(message, 3400)}
+            first, heads, *_ = save_raw(Path(directory), raw).read_text().splitlines()
+            self.assertEqual((json.loads(first[2:])["treffer"], heads[:3]), (3100, "us,"))
+
     def test_reads_only_complete_shots(self):
         shot = read_shot(MESSAGE)
         self.assertEqual((shot["club_speed"], shot["dyn_loft"], shot["club"], shot["saturated"]), (73.5, 32.9, "I7", False))
@@ -476,7 +507,7 @@ class WindowTest(unittest.TestCase):
                 strike()
                 self.assertEqual([who for who, _ in sent], ["R10"])
                 self.assertEqual(page.model.shots[0]["r10"]["speed"], 100)
-                self.assertEqual(page.shots.rowCount(), 1)
+                self.pump(lambda: page.shots.rowCount() == 1)
 
                 page.mode.setCurrentIndex(page.mode.findData("spielen"))
                 strike()

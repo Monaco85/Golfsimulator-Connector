@@ -92,6 +92,9 @@ class Settings(SettingsBase):
         if type(getattr(self, 'sensor_sound', None)) is not bool:
             self.sensor_sound = True
             save = True
+        if type(getattr(self, 'sensor_camera', None)) is not bool:
+            self.sensor_camera = True
+            save = True
         code = getattr(self, 'phone_capture_code', None)
         if not isinstance(code, str) or not re.fullmatch(r'[A-F0-9]{8}', code):
             self.phone_capture_code = secrets.token_hex(4).upper()

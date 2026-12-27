@@ -35,6 +35,15 @@ TARGETS = {
 CLUB_VALUES = ("club_speed", "path", "face_to_target", "angle_of_attack")
 
 
+def mishit(r10, club):
+    """Klarer Fehltreffer (getoppt, Hosel, Spitze)? Daraus lernt das Modell nichts, es zöge nur alle anderen Schläge schief.
+
+    Bei 30° endet die Anzeige der Spinachse des R10."""
+    axis, side, launch = (r10.get(key) for key in ("spin_axis", "hla", "vla"))
+    return (axis is not None and abs(axis) >= 29 or side is not None and abs(side) > 12
+            or launch is not None and launch < LOFTS.get(club, 32) / 4)
+
+
 def features(sensor, club, names):
     values = [number(sensor.get(name)) for name in names]
     return None if any(v is None for v in values) else [*values, float(LOFTS.get(club, 32))]
@@ -43,8 +52,13 @@ def features(sensor, club, names):
 class SensorModel:
     def __init__(self, path, clock=time.monotonic):
         self.path, self.clock = Path(path), clock
-        self.shots = [s for s in read_json(self.path, {}).get("schlaege", [])
+        data = read_json(self.path, {})
+        self.shots = [s for s in data.get("schlaege", [])
                       if isinstance(s, dict) and isinstance(s.get("sensor"), dict) and isinstance(s.get("r10"), dict)]
+        if data.get("version") == 1:  # Bis dahin wurden Fehltreffer mitgelernt. Einmal abwählen, danach gilt der Haken
+            for shot in self.shots:
+                if shot.get("lernen") and mishit(shot["r10"], shot.get("schlaeger")):
+                    shot.update(lernen=False, hinweis="Fehltreffer")
         self.waiting = self.early = None
         self.targets = {}
         self.train()
@@ -83,6 +97,8 @@ class SensorModel:
             shot.update(lernen=False, hinweis="ohne Ball")
         elif not truth or not 0.6 < sensor[measured] / truth < 1.67:
             shot.update(lernen=False, hinweis="passt nicht zusammen")
+        elif mishit(r10, shot["schlaeger"]):
+            shot.update(lernen=False, hinweis="Fehltreffer")
         self.shots.append(shot)
         self.save()
         self.train()
@@ -97,7 +113,7 @@ class SensorModel:
         self.train()
 
     def save(self):
-        write_json(self.path, {"version": 1, "schlaege": self.shots})
+        write_json(self.path, {"version": 2, "schlaege": self.shots})
 
     def train(self):
         self.targets = {}
