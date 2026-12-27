@@ -7,6 +7,7 @@ from src.MainWindow import MainWindow
 from src.erststart import frage
 from src.get_mutex import GetMutex
 from src.golf_sensor import STUCK
+from src.graphics import allow_webgl
 from src.updater import INSTALL, run_installer
 
 
@@ -27,6 +28,7 @@ def main():
         print("Application is already running")
         sys.exit()
 
+    allow_webgl()
     # Muss vor der QApplication stehen, sonst lässt sich die Driving Range später nicht laden
     QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts)
     app = QtWidgets.QApplication(sys.argv)

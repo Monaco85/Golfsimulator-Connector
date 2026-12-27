@@ -15,6 +15,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from src.golf_sensor import CLUBS
+from src.graphics import describe
 from src.sensor_raw import FOLDER, OWN
 
 # Im fertigen Programm neben der EXE, sonst im Quellcode-Ordner
@@ -67,7 +68,7 @@ class RangeWindow(QWidget):
         self.full.clicked.connect(self.toggle_full)
         self.view = QWebEngineView()
         self.view.setPage(Page(self.view))
-        self.view.page().failed.connect(lambda text: self.log.emit(f"Driving Range: {text}"))
+        self.view.page().failed.connect(self._failed)
         self.view.page().setBackgroundColor(QColor("#101714"))
         self.view.setContextMenuPolicy(Qt.NoContextMenu)
         self.view.settings().setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
@@ -94,6 +95,13 @@ class RangeWindow(QWidget):
 
     def toggle_full(self):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    def _failed(self, text):
+        if "WebGL2" in text:
+            cards = describe()
+            text = f"Die 3D-Grafik startet auf diesem PC nicht. Grafikkarte: {cards}. Bitte den Grafiktreiber aktualisieren."
+            self.view.page().runJavaScript(f"document.getElementById('ladetext').textContent = {json.dumps(text)}; 0")
+        self.log.emit(f"Driving Range: {text}")
 
     def _loaded(self, ok):
         self.ready = ok

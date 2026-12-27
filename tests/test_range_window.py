@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -115,6 +116,37 @@ class RangeTest(unittest.TestCase):
             self.assertEqual((len(shots), shots[0]["flug"]["speed"], len(raw)), (1, 98, 1))
             self.assertEqual(earlier(model, Path(directory) / "fehlt")[1], [])
             json.dumps([shots, raw])
+
+    @unittest.skipUnless(sys.platform == "win32", "nur Windows")
+    def test_webgl_runs_without_a_real_graphics_card(self):
+        """Mit der Ersatzgrafik von Windows sperrt Chromium WebGL2. Die Einstellung gilt je Prozess, daher ein eigener."""
+        script = """if 1:
+            import os, sys
+            from PySide6.QtCore import QCoreApplication, Qt, QTimer
+            from src.graphics import allow_webgl
+            if sys.argv[1] == "ja": allow_webgl()
+            QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+            from PySide6.QtWidgets import QApplication
+            from src.RangeWindow import RangeWindow
+            app, texts = QApplication([]), []
+            window = RangeWindow()
+            window.setAttribute(Qt.WA_ShowWithoutActivating)
+            window.log.connect(texts.append)
+            window.show()
+            def done(value):
+                print("GRAFIK", value, texts, flush=True)
+                os._exit(0)
+            ask = lambda: window.view.page().runJavaScript("!!document.createElement('canvas').getContext('webgl2') + ' ' + document.getElementById('ladetext').textContent", 0, done)
+            window.view.loadFinished.connect(lambda ok: QTimer.singleShot(1500, ask))
+            QTimer.singleShot(40000, lambda: done("Zeit abgelaufen"))
+            app.exec()"""
+        env = {**os.environ, "QSG_RHI_PREFER_SOFTWARE_RENDERER": "1", "PYTHONIOENCODING": "utf-8", "QT_QPA_PLATFORM": "windows"}
+        env.pop("QTWEBENGINE_CHROMIUM_FLAGS", None)
+        runs = [subprocess.Popen([sys.executable, "-c", script, allowed], env=env, cwd=Path(__file__).resolve().parents[1],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) for allowed in ("ja", "nein")]
+        good, bad = (next(line for line in run.communicate(timeout=60)[0].decode("utf-8").splitlines() if line.startswith("GRAFIK")) for run in runs)
+        self.assertTrue(good.startswith("GRAFIK true"), good)
+        self.assertIn("GRAFIK false Die 3D-Grafik startet auf diesem PC nicht. Grafikkarte: ", bad)
 
     def test_every_club_has_a_name(self):
         self.assertEqual(set(NAMES), set(CLUBS))
