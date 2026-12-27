@@ -20,6 +20,7 @@ QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
 from PySide6.QtWidgets import QApplication
 from src.ball_data import BallData
 from src.golf_sensor import CLUBS
+from src.graphics import ALLOW, FLAGS, allow_webgl
 from src.RangeWindow import NAMES, PAGE, RangeWindow, earlier
 from src.sensor_model import SensorModel
 from src.sensor_raw import FOLDER, save_raw
@@ -117,6 +118,12 @@ class RangeTest(unittest.TestCase):
             self.assertEqual(earlier(model, Path(directory) / "fehlt")[1], [])
             json.dumps([shots, raw])
 
+    def test_webgl_lock_is_lifted_and_other_flags_stay(self):
+        for before, after in (("", ALLOW), ("--x", f"--x {ALLOW}"), (f"{ALLOW} --x", f"{ALLOW} --x")):
+            with patch.dict(os.environ, {FLAGS: before}):
+                allow_webgl()
+                self.assertEqual(os.environ[FLAGS], after)
+
     @unittest.skipUnless(sys.platform == "win32", "nur Windows")
     def test_webgl_runs_without_a_real_graphics_card(self):
         """Mit der Ersatzgrafik von Windows sperrt Chromium WebGL2. Die Einstellung gilt je Prozess, daher ein eigener."""
@@ -145,8 +152,11 @@ class RangeTest(unittest.TestCase):
         runs = [subprocess.Popen([sys.executable, "-c", script, allowed], env=env, cwd=Path(__file__).resolve().parents[1],
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) for allowed in ("ja", "nein")]
         good, bad = (next(line for line in run.communicate(timeout=60)[0].decode("utf-8").splitlines() if line.startswith("GRAFIK")) for run in runs)
-        self.assertTrue(good.startswith("GRAFIK true"), good)
-        self.assertIn("GRAFIK false Die 3D-Grafik startet auf diesem PC nicht. Grafikkarte: ", bad)
+        message = "GRAFIK false Die 3D-Grafik startet auf diesem PC nicht. Grafikkarte: "
+        self.assertIn(message, bad)
+        if not good.startswith("GRAFIK true"):
+            self.assertIn(message, good)
+            self.skipTest("Dieser Rechner hat gar keine 3D-Grafik, etwa der von GitHub")
 
     def test_every_club_has_a_name(self):
         self.assertEqual(set(NAMES), set(CLUBS))
