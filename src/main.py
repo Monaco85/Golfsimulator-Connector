@@ -1,7 +1,7 @@
 import logging
 import os
 import sys
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 from src import clubhouse_style
 from src.MainWindow import MainWindow
 from src.erststart import frage
@@ -27,6 +27,8 @@ def main():
         print("Application is already running")
         sys.exit()
 
+    # Muss vor der QApplication stehen, sonst lässt sich die Driving Range später nicht laden
+    QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts)
     app = QtWidgets.QApplication(sys.argv)
     clubhouse_style.apply(app)
     app.setWindowIcon(clubhouse_style.simulator_icon("clubhouse"))

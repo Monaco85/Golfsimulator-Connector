@@ -41,6 +41,8 @@ Kostenloser, optionaler Connector zwischen deinem Launch Monitor und dem Golfsim
 3. Schalte den R10 ein und trenne ihn von der Garmin-App auf dem Handy.
 4. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke. Das braucht nur die Handykamera.
 
+**Ohne Simulator ausprobieren:** Das Fahnensymbol oben öffnet die **Driving Range**. Sie zeigt Schläge vom Golfsensor oder R10 in 3D. **Testschlag** geht auch ganz ohne Geräte, F11 schaltet auf Vollbild.
+
 **Ohne ZIP:** Füge einmal diese Zeile in PowerShell ein. Sie lädt die neueste Fassung oder nimmt deinen vorhandenen Ordner und legt die Verknüpfung „The Clubconnector“ auf den Desktop. Die Verknüpfung holt bei jedem Start zuerst die neueste Fassung und startet dann das Programm.
 
 ```powershell

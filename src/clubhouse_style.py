@@ -249,6 +249,19 @@ def update_icon(color=CREAM):
     return QIcon(pixmap)
 
 
+def range_icon(color=CREAM):
+    """Fahne auf dem Grün."""
+    pixmap = QPixmap(48, 48)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor(color), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.drawPolyline([QPointF(20, 38), QPointF(20, 7), QPointF(37, 14), QPointF(20, 21)])
+    painter.drawArc(6, 34, 36, 9, 0, 360 * 16)
+    painter.end()
+    return QIcon(pixmap)
+
+
 def header(toolbar, first_action):
     """Kopfleiste: Wappen und Titel links, Symbole rechts."""
     for action in toolbar.actions():

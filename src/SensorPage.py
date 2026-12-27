@@ -3,8 +3,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from threading import Thread
+from time import monotonic
 
-from PySide6.QtCore import QStandardPaths, Qt, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -12,8 +13,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
 from src.golf_sensor import CLUBS, GolfSensor, firmware_time, read_firmware
-from src.sensor_model import MIN_SHOTS, TARGETS, SensorModel
+from src.sensor_model import EARLY_SECONDS, MIN_SHOTS, TARGETS, SensorModel
 from src.sensor_raw import FOLDER, pack, save_raw
+from src.shot_model import number
 
 try:
     import winsound
@@ -22,6 +24,7 @@ except ImportError:
 
 GREEN, YELLOW = "#7FD49B", "#F0C062"
 SHOT_VALUES = ("club_speed", "speed", "vla", "hla")
+RAW_SECONDS = 60  # so lange nach dem Schlag gehören Rohdaten noch zu ihm
 
 
 # Mitgelieferte Firmware: im fertigen Programm neben der EXE, sonst im Quellcode-Ordner
@@ -59,6 +62,13 @@ def to_ball_data(values, club):
 class SensorPage(QWidget):
     simulator_shot = Signal(object)
     log = Signal(str)
+    # Für die Driving Range
+    range_wanted = Signal()
+    range_shot = Signal(dict)         # Schlag vom Sensor oder R10
+    range_r10 = Signal(str, dict)     # R10-Werte zu einem Schlag, der schon gemeldet ist
+    range_raw = Signal(object, dict)  # Kennung des Schlags oder None, Rohdaten
+    state_changed = Signal(str, bool)  # Text und ob geschlagen werden kann
+    range_club_changed = Signal()
 
     def __init__(self, settings, path):
         super().__init__()
@@ -68,6 +78,10 @@ class SensorPage(QWidget):
         self.sensor_ready, self.r10_ready, self.announced = False, False, False
         self.firmware, self.new_firmware, self.update_text = None, None, ""  # Stand im Sensor, Stand der Datei, laufendes Update
         self.restarting, self.included, self.offered = False, included_firmware(), False
+
+        self.range_id, self.range_at = 0, None  # letzter Sensorschlag und wann er kam
+        self.single_r10 = None  # R10-Schlag, zu dem der Sensor noch nichts gemeldet hat
+        self.sensor_club = None, None  # fest eingestellter Schläger und der, mit dem der Sensor rechnet
 
         self.enabled = QCheckBox("Golfsensor verbinden")
         self.enabled.setChecked(settings.sensor_enabled)
@@ -89,6 +103,10 @@ class SensorPage(QWidget):
         self.search = QPushButton("Neu suchen")
         self.search.clicked.connect(lambda: self.sensor and self.sensor.search_wanted.emit())
         row.addWidget(self.search)
+        driving_range = QPushButton("Driving Range")
+        driving_range.setToolTip("Ballflug und Schwung in 3D, auch ohne Simulator.")
+        driving_range.clicked.connect(lambda: self.range_wanted.emit())
+        row.addWidget(driving_range)
         export = QPushButton("Testdaten sichern")
         export.setToolTip("Schläge, Rohdaten der letzten Schwünge und das Protokoll des Sensors als ZIP auf den Desktop legen.")
         export.clicked.connect(self.export)
@@ -243,6 +261,9 @@ class SensorPage(QWidget):
                             "Probeschwünge ohne diese Pause zählen nicht." if "AirBalls" in info else
                             "Dafür braucht der Sensor die neue Firmware.")
         self.show_ready()
+        if self.sensor_club != (info.get("Mounted"), info.get("Club")):
+            self.sensor_club = info.get("Mounted"), info.get("Club")
+            self.range_club_changed.emit()
         self.firmware = info.get("Version") or None
         self.firmware_button.setEnabled(self.firmware is not None)
         self.firmware_button.setText("Neue Firmware aufspielen …" if self.newer() else "Firmware aktualisieren …")
@@ -349,10 +370,16 @@ class SensorPage(QWidget):
             text, ready = "Bereit – schlagen", True
         self.ready.setText(text)
         self.ready.setStyleSheet(f"font-size: 30px; font-weight: 600; padding: 10px; color: {GREEN if ready else YELLOW}")
+        self.state_changed.emit(*self.state(text, ready))
         if ready and not self.announced:
             self.announced = True
             if self.settings.sensor_sound:
                 ready_sound()
+
+    def state(self, text=None, ready=None):
+        """Text für die Driving Range, leer ohne Sensor."""
+        shown = self.connected or bool(self.update_text)
+        return (self.ready.text() if text is None else text) if shown else "", bool(shown and (self.announced if ready is None else ready))
 
     def club_selected(self, club_data):
         self.club_data = club_data
@@ -376,6 +403,7 @@ class SensorPage(QWidget):
         club = sensor.get("club") or self.club
         early = self.model.sensor_shot(sensor, club)
         values = self.model.correct(sensor, club)
+        self.show_on_range(sensor, club, values, early)
         text = (f"Schläger {values['club_speed']:.0f} mph, Ball {values['speed']:.0f} mph, "
                 f"Abflug {values['vla']:.1f}°, Richtung {values['hla']:.1f}°")
         if sensor["saturated"]:
@@ -392,10 +420,47 @@ class SensorPage(QWidget):
         if early:
             self.paired(*early)
 
+    def show_on_range(self, sensor, club, values, early):
+        self.range_id, self.range_at, self.single_r10 = self.range_id + 1, monotonic(), None
+        self.range_shot.emit({"id": str(self.range_id), "club": club, "links": self.left(), "quelle": "sensor", "flug": values,
+                              "werte": sensor, "r10": early[0]["r10"] if early and early[0] else None})
+
+    def show_single_r10(self, shot):
+        """Der Sensor hat zu diesem R10-Schlag nichts gemeldet: Dann zeigt die Range ihn allein."""
+        if shot is self.single_r10:
+            self.single_r10 = None
+            self.range_shot.emit(shot)
+
+    def range_club(self):
+        """Schläger für die Driving Range und ob er fest am Sensor eingestellt ist."""
+        mounted, used = self.sensor_club if self.connected else (None, None)
+        return mounted or self.club or used, bool(mounted)
+
+    def left(self):
+        """Linkshänder? None, solange es niemand gesagt hat."""
+        if self.connected and self.left_handed.isChecked():
+            return True
+        handed = ((self.club_data or {}).get("Player") or {}).get("Handed")
+        return handed == "LH" if handed else False if self.connected else None
+
     def r10_shot(self, ball_data):
-        if self.sensor is None or self.club == "PT":
+        if self.club == "PT":
             return
-        self.paired(*self.model.r10_shot(vars(ball_data), ball_data.club or self.club))
+        club = ball_data.club or self.club
+        shot = None
+        if self.sensor is not None:
+            shot, message = self.model.r10_shot(vars(ball_data), club)
+            self.paired(shot, message)
+        if shot:
+            self.range_r10.emit(str(self.range_id), shot["r10"])
+            return
+        values = {key: number(getattr(ball_data, key, None)) for key in TARGETS}
+        self.single_r10 = single = {"id": None, "club": club, "links": self.left(), "quelle": "r10", "flug": values}
+        # Der Sensor darf sich kurz danach noch melden, dann gehören beide zusammen
+        if self.connected:
+            QTimer.singleShot(EARLY_SECONDS * 1000 + 200, self, lambda: self.show_single_r10(single))
+        else:
+            self.show_single_r10(single)
 
     def paired(self, shot, message):
         self.report(message if shot is None or shot["hinweis"] else
@@ -407,6 +472,11 @@ class SensorPage(QWidget):
             self.report(f"Schwung nicht gezählt: {reason}")
 
     def save_swing(self, raw):
+        # Rohdaten kommen einige Sekunden nach dem Schlag und nur zum letzten Schwung
+        own = raw["kind"] == "schlag" and self.range_at is not None and monotonic() - self.range_at < RAW_SECONDS
+        self.range_raw.emit(str(self.range_id) if own else None, raw)
+        if own:
+            self.range_at = None
         try:
             save_raw(self.path.parent / FOLDER, raw)
         except OSError as error:

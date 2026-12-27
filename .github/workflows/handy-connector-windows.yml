@@ -36,6 +36,9 @@ jobs:
       - name: Golfsensor und Anlernen am R10 testen
         run: python -m unittest discover -s tests -p test_golf_sensor.py -v
 
+      - name: Driving Range testen
+        run: python -m unittest discover -s tests -p test_range_window.py -v
+
       - name: Kamerawerte an den Simulator testen
         run: python -m unittest discover -s tests -p test_camera_play.py -v
 
@@ -65,6 +68,10 @@ jobs:
           Copy-Item -Path 'firmware' -Destination $folder -Recurse
           if (-not (Test-Path -LiteralPath "$folder/firmware/golfsensor.ino.bin" -PathType Leaf)) {
             throw 'Die Firmware für den Golfsensor fehlt.'
+          }
+          Copy-Item -Path 'range' -Destination $folder -Recurse
+          if (-not (Test-Path -LiteralPath "$folder/range/Schwung-3D.html" -PathType Leaf)) {
+            throw 'Die Driving Range fehlt.'
           }
           python tools/lizenzen.py "$folder/Lizenzen"
           if ($LASTEXITCODE -ne 0) { throw 'Die Lizenztexte fehlen.' }

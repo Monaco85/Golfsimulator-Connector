@@ -82,6 +82,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.sensor_page.log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, "Golfsensor", text))
         self.sensor_page.simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.gspro_connection.club_selected.connect(self.sensor_page.club_selected)
+        for signal in (self.gspro_connection.club_selected, self.gspro_connection.connected_to_gspro,
+                       self.gspro_connection.disconnected_from_gspro):
+            signal.connect(self.__range_club)
         self.settings_form = SettingsForm(settings=self.settings, app_paths=self.app_paths)
         self.putting_settings = PuttingSettings(self.app_paths)
         self.putting_settings_form = PuttingForm(main_window=self)
@@ -204,6 +207,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.main_tab.insertTab(1, self.model_page, "Modell")
         self.sensor_page = SensorPage(self.settings, os.path.join(self.app_paths.app_data_path, "sensor-schlaege.json"))
         self.main_tab.insertTab(2, self.sensor_page, "Sensor")
+        self.range_window = None
+        self.sensor_page.range_wanted.connect(self.open_range)
         self.main_tab.setTabText(self.main_tab.indexOf(self.connector_tab), "Simulator")
         self.main_tab.setTabText(self.main_tab.indexOf(self.log_tab), "Protokoll")
         for label in (self.gspro_status_label, self.club_selection, self.putting_system_label,
@@ -220,11 +225,62 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.actionWebsite.setToolTip("Webseite von The Clubhouse öffnen")
         self.actionWebsite.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(MainWindow.clubhouse_page)))
         self.toolBar.insertAction(self.actionAbout, self.actionWebsite)
+        self.actionRange = QAction(clubhouse_style.range_icon(), "Driving Range", self)
+        self.actionRange.setToolTip("Driving Range öffnen: Ballflug und Schwung in 3D, auch ohne Simulator")
+        self.actionRange.triggered.connect(self.open_range)
+        self.toolBar.insertAction(self.actionWebsite, self.actionRange)
         self.actionUpdate = QAction(clubhouse_style.update_icon(), "Update", self)
         self.actionUpdate.setToolTip("Nach Updates suchen")
         self.toolBar.insertAction(self.actionAbout, self.actionUpdate)
         self.updater = Updater(self, self.actionUpdate)
         self.resize(1480, 940)
+
+    def open_range(self):
+        if self.range_window is None:
+            try:
+                # Erst hier laden: Der eingebaute Browser braucht Zeit und Speicher
+                from src.RangeWindow import PAGE, RangeWindow
+                if not PAGE.is_file():
+                    raise OSError(f"Die Datei fehlt: {PAGE}")
+                window = RangeWindow()
+            except (ImportError, OSError) as error:
+                logging.exception("Driving Range nicht verfügbar")
+                QMessageBox.warning(self, "Driving Range", f"Die Driving Range ließ sich nicht öffnen.\n\n{error}")
+                return
+            page, self.range_window = self.sensor_page, window
+            window.setWindowIcon(self.windowIcon())
+            window.log.connect(lambda text: self.log_message(LogMessageTypes.LOGS, LogMessageSystems.CONNECTOR, text))
+            window.club_chosen.connect(self.__range_club_chosen)
+            page.range_shot.connect(window.shot)
+            page.range_r10.connect(window.r10)
+            page.range_raw.connect(window.raw)
+            page.state_changed.connect(window.show_state)
+            page.range_club_changed.connect(self.__range_club)
+            window.show_state(*page.state())
+            window.load_earlier(page.model, self.app_paths.app_data_path)
+            self.__range_club()
+            if page.range_club()[0] is None:
+                self.__range_club_chosen(window.clubs.currentData())
+        window = self.range_window
+        window.showNormal() if window.isMinimized() else window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def range_open(self):
+        return self.range_window is not None and self.range_window.isVisible()
+
+    def __range_club(self, *_):
+        """Ohne Simulator wählt man den Schläger auf der Range, sonst folgt sie dem Simulator."""
+        if self.range_window:
+            club, mounted = self.sensor_page.range_club()
+            self.range_window.show_club(club, "Der Schläger ist auf der Seite „Sensor“ fest eingestellt." if mounted else
+                                        "Den Schläger bestimmt der Simulator." if self.gspro_connection.connected else "")
+
+    def __range_club_chosen(self, club):
+        if not self.gspro_connection.connected:
+            player = (self.sensor_page.club_data or {}).get("Player") or {}
+            handed = player.get("Handed") or ("LH" if self.sensor_page.left() else "RH")
+            self.sensor_page.club_selected({"Player": {"Handed": handed, "Club": club}})
 
     def __show_shot(self, shot_id):
         self.main_tab.setCurrentWidget(self.shots_page)
@@ -480,6 +536,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.updater.shutdown()
         self.shots_page.shutdown()
         self.sensor_page.close_sensor()
+        if self.range_window:
+            # Sonst liefe das Programm mit dem zweiten Fenster weiter
+            self.range_window.close()
+            self.range_window.deleteLater()
+            self.range_window = None
         if self.phone_capture:
             self.phone_capture.close()
             self.phone_capture = None

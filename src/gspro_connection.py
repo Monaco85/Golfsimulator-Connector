@@ -123,7 +123,7 @@ class GSProConnection(QObject):
         self.disconnect_from_gspro()
         if self.auto_reconnect:
             self.wait_for_simulator()
-        else:
+        elif not self.main_window.range_open():  # auf der Driving Range spielt man auch ohne Simulator
             QMessageBox.warning(self.main_window, self.settings.simulator_name,
                                 f"Keine Verbindung zu {self.settings.simulator_name}. Simulator starten und auf Connect klicken.")
 
