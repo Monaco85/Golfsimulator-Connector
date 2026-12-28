@@ -8,7 +8,7 @@ import numpy as np
 
 from src.club_tracking import to_rel
 from src.erststart import uebernehme
-from src.shot_analysis import current_measurement, measure, read_json, write_json
+from src.shot_analysis import current_measurement, live_check, measure, read_json, write_json
 from src.shot_model import ShotModel, effective_shot, fit_target, update_annotation, verdict
 
 FPS, SIZE, BALL, DIAM = 240, (360, 480), (150, 260), 12
@@ -21,7 +21,7 @@ def head_at(frame, step):
     return BALL[0] - 12 + k * step * DIAM, BALL[1] - 4 + k * 0.4 * DIAM
 
 
-def make_shot(root, number, step, impact=True):
+def make_shot(root, number, step, impact=True, ball=(235, 235, 235)):
     folder = Path(root) / f"r10-{number:032x}"
     folder.mkdir()
     noise = np.random.default_rng(number)
@@ -33,11 +33,11 @@ def make_shot(root, number, step, impact=True):
             x, y = head_at(frame, step)
             cv2.ellipse(image, (int(x), int(y)), (9, 14), 0, 0, 360, (120, 120, 120), -1)
         if frame < IMPACT or not impact:
-            cv2.circle(image, BALL, DIAM // 2, (235, 235, 235), -1)
+            cv2.circle(image, BALL, DIAM // 2, ball, -1)
         elif frame < IMPACT + 5:
             start = np.array(BALL) + (frame - IMPACT + 0.3) * np.array([2.2 * DIAM, -0.8 * DIAM])
             end = start + np.array([1.6 * DIAM, -0.58 * DIAM])
-            cv2.line(image, tuple(map(int, start)), tuple(map(int, end)), (220, 220, 220), DIAM - 2)
+            cv2.line(image, tuple(map(int, start)), tuple(map(int, end)), ball, DIAM - 2)
         writer.write(image)
     writer.release()
     write_json(folder / "hinten.json", {"dur": FRAMES / FPS, "trigger": TRIGGER / FPS, "fps": FPS, "w": SIZE[0], "h": SIZE[1]})
@@ -53,7 +53,31 @@ def mark_heads(folder, step):
                {"kopf": {str(impact + k): list(head_at(impact + k, step)) for k in range(-4, 0)}})
 
 
+# Farben (BGR) aus dem Live-Bild der Handykamera
+RED, ORANGE_RED, ORANGE = (57, 42, 247), (40, 73, 190), (24, 129, 174)
+
+
 class ShotLabTest(unittest.TestCase):
+    def test_colored_foam_balls(self):
+        with tempfile.TemporaryDirectory() as root:
+            for number, color in enumerate((RED, ORANGE_RED, ORANGE)):
+                with self.subTest(color=color):
+                    result = measure(make_shot(root, number, 1.1, ball=color), "hinten")
+                    self.assertTrue(result["ball_farbig"])
+                    self.assertLess(np.hypot(result["ball"][0] - BALL[0], result["ball"][1] - BALL[1]), 2)
+                    self.assertLessEqual(abs(result["treffer_bild"] - IMPACT), 1)
+                    self.assertGreater(result["ballflug"]["v"][0], 1.5)
+                    self.assertGreaterEqual(len(result["kopf"]), 3)
+
+    def test_live_check_counts_all_balls(self):
+        image = np.full((640, 360, 3), (32, 47, 43), np.uint8)
+        for y, color in zip((340, 364, 384, 410), ((251, 173, 190), ORANGE_RED, RED, ORANGE)):
+            cv2.circle(image, (58, y), 5, color, -1)
+        self.assertEqual(live_check(cv2.imencode(".jpg", image)[1].tobytes())[2], (1, 3))
+        empty = np.full((640, 360, 3), (32, 47, 43), np.uint8)
+        cv2.rectangle(empty, (190, 180), (360, 500), (20, 60, 110), -1)  # Holzwand
+        self.assertEqual(live_check(cv2.imencode(".jpg", empty)[1].tobytes())[2], (0, 0))
+
     def test_measure_correct_and_learn(self):
         steps = [0.8, 0.95, 1.1, 1.25, 1.4, 1.55, 1.7, 1.85]
         with tempfile.TemporaryDirectory() as root:

@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
 
 from src.clubhouse_style import CREAM, GOLD, SOFT
 from src.phone_capture import BALL_TYPES, CAMERAS, club_code
-from src.shot_analysis import (current_measurement, find_ball, frames, live_check, measure, read_json, recorded_fps,
-                               remeasure, search_window, write_json)
+from src.shot_analysis import (current_measurement, find_ball, frames, is_colored, live_check, measure, read_json,
+                               recorded_fps, remeasure, search_window, to_gray, write_json)
 from src.shot_model import LOFTS, TARGETS, ShotModel, effective_shot, shot_folders, update_annotation
 from src.VideoView import VideoView
 
@@ -48,7 +48,8 @@ def camera_status(status, live, live_at):
     lines.append(f"Fokus {status.get('focus', '?')} · Puffer {float(status.get('buffer_s') or 0):.1f} s · "
                  f"{float(status.get('temp') or 0):.0f} °C · offene Uploads {status.get('pending', 0)}")
     if live:
-        lines.append(f"Helligkeit {live[0]:.0f}/255 · Ball {'erkannt' if live[1] else 'nicht erkannt'}")
+        balls = [f"{count} {name}" for count, name in zip(live[1], ("weiß", "rot/orange")) if count]
+        lines.append(f"Helligkeit {live[0]:.0f}/255 · " + (f"Ball erkannt: {', '.join(balls)}" if balls else "Ball nicht erkannt"))
     if live_at and time.time() - live_at > 5:
         lines.append(f"Live-Bild {time.time() - live_at:.0f} s alt")
     if warn:
@@ -94,9 +95,9 @@ class LiveCamera(QWidget):
         self.picture.setVisible(live_on)
         if live_on and preview and preview[1] > self.shown_at:
             self.shown_at = preview[1]
-            image, brightness, ball = live_check(preview[0])
+            image, brightness, balls = live_check(preview[0])
             if image is not None:
-                self.live = (brightness, ball)
+                self.live = (brightness, balls)
                 rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
                 pixmap = QPixmap.fromImage(QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.shape[1] * 3,
                                                   QImage.Format_RGB888))
@@ -729,9 +730,9 @@ class ShotsPage(QWidget):
         impact_frame, frame = (self.result or {}).get("treffer_bild"), self.video.frame
         if impact_frame is not None:
             frame = max(self.video.first, min(frame, impact_frame - 30))
-        gray = cv2.imdecode(self.video.jpegs[frame - self.video.first], cv2.IMREAD_GRAYSCALE)
+        image = cv2.imdecode(self.video.jpegs[frame - self.video.first], cv2.IMREAD_COLOR)
         known = (self.result or {}).get("ball") or read_json(self.root / f"kamera-{self.cam}.json", {}).get("ball")
-        ball = estimate_ball(gray, x, y, known[2] if known else gray.shape[1] * 0.03)
+        ball = estimate_ball(image, x, y, known[2] if known else image.shape[1] * 0.03)
         write_json(self.root / f"kamera-{self.cam}.json", {"ball": ball})  # Starthilfe fuer weitere Clips
         self.change_marks(lambda marks: marks.update(ball=ball))
 
@@ -916,11 +917,12 @@ class ShotsPage(QWidget):
         self.loader.shutdown(wait=False, cancel_futures=True)
 
 
-def estimate_ball(gray, x, y, expected):
+def estimate_ball(image, x, y, expected):
     """Ballmitte und Durchmesser rund um einen Klick bestimmen, sonst Klickpunkt und erwartete Groesse."""
-    found = find_ball(gray, hint=(x, y, expected))  # gleiche Messung wie bei der Automatik
+    found = find_ball(image, hint=(x, y, expected))  # gleiche Messung wie bei der Automatik
     if found and np.hypot(found[1][0] - x, found[1][1] - y) < expected:
         return [round(float(v), 1) for v in (*found[1], found[2])]
+    gray = to_gray(image, is_colored(image, (x, y, expected)))
     reach = int(max(12, expected * 1.6))
     x0, y0 = max(0, int(x) - reach), max(0, int(y) - reach)
     patch = cv2.GaussianBlur(gray[y0:int(y) + reach, x0:int(x) + reach], (3, 3), 0)

@@ -21,6 +21,9 @@ VERSION = 2
 BALL_M = 0.04267
 MPH = 2.236936
 MIN_CONFIDENCE = 0.25
+WHITE_LEVELS = (170, 130)  # Grauwert
+WARM_LEVELS = (110, 70)    # Rot minus Blau: Baelle in Rot und Orange 150 bis 190, Matte und Wand 10 bis 20
+WARM_EDGE = 0.75  # Ballrand als Anteil der Ballmitte, ergibt denselben Durchmesser wie beim weissen Ball
 
 
 def read_json(path, default=None):
@@ -42,6 +45,16 @@ def frames(ms, fps):
     return max(1, int(round(ms * fps / 1000.0)))
 
 
+def warmth(image):
+    """Rot minus Blau (0..255). Weiss, Grau und Gruen liegen nahe 0, Rot und Orange weit darueber."""
+    return cv2.subtract(image[:, :, 2], image[:, :, 0])
+
+
+def to_gray(image, colored=False):
+    """Graubild fuer die Messung. Bei farbigem Ball zaehlt der hellste Farbkanal, sonst waere der Ball zu dunkel."""
+    return image.max(axis=2) if colored else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+
 def read(path, first, last, gray=False):
     cap = cv2.VideoCapture(str(path))
     try:
@@ -51,7 +64,7 @@ def read(path, first, last, gray=False):
             ok, frame = cap.read()
             if not ok:
                 break
-            out.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if gray else frame)
+            out.append(to_gray(frame) if gray else frame)
         return out
     finally:
         cap.release()
@@ -69,53 +82,118 @@ def search_window(folder, meta):
     return max(0, trigger - int(before * fps)), min(total, trigger + int(after * fps)), total
 
 
-def find_ball(gray, xmax_frac=0.65, hint=None):
-    """Hellster runder Fleck: (Flaeche, Mittelpunkt, Durchmesser) oder None.
+def ball_spots(channel, level, xmax_frac=1.0, hint=None):
+    """Ballgrosse runde Flecken ueber ``level``: [(Wertung, Flaeche, Mittelpunkt, Durchmesser)], beste zuerst."""
+    s = channel.shape[1] / 1080.0
+    _, th = cv2.threshold(channel, level, 255, cv2.THRESH_BINARY)
+    if hint is None:
+        th[:, int(channel.shape[1] * xmax_frac):] = 0
+    n, _, st, cen = cv2.connectedComponentsWithStats(th)
+    out = []
+    for i in range(1, n):
+        _, _, w, h, a = st[i]
+        if not (150 * s * s < a < 2500 * s * s and 0.4 < w / h < 2.5 and a / (w * h) > 0.5):
+            continue
+        score = a
+        if hint is not None:
+            distance = math.hypot(cen[i][0] - hint[0], cen[i][1] - hint[1]) / hint[2]
+            if distance > 8 or not 0.5 < max(w, h) / hint[2] < 2:
+                continue
+            score = -distance
+        out.append((score, a, cen[i], max(w, h)))
+    return sorted(out, key=lambda spot: -spot[0])
+
+
+def full_size(channel, spot):
+    """Farbigen Ball relativ zur eigenen Helligkeit messen, sonst zaehlt bei dunkleren Baellen nur der helle Kern."""
+    score, area, (x, y), diam = spot
+    reach = int(2 * diam) + 2
+    x0, y0 = max(0, int(x) - reach), max(0, int(y) - reach)
+    patch = channel[y0:int(y) + reach + 1, x0:int(x) + reach + 1]
+    peak = channel[int(y), int(x)]
+    _, labels, st, cen = cv2.connectedComponentsWithStats((patch > peak * WARM_EDGE).astype(np.uint8))
+    label = labels[int(y) - y0, int(x) - x0]
+    _, _, w, h, a = st[label]
+    if not label or not 0.5 < w / h < 2 or max(w, h) > 2.5 * diam:
+        return spot
+    return score, a, cen[label] + (x0, y0), max(w, h)
+
+
+def ball_channels(image):
+    """Suchbilder mit Schwellen: erst weisse Baelle (Helligkeit), dann rote und orange (Rot minus Blau)."""
+    return [(cv2.GaussianBlur(channel, (5, 5), 0), levels)
+            for channel, levels in ((to_gray(image), WHITE_LEVELS), (warmth(image), WARM_LEVELS))]
+
+
+def find_ball(image, xmax_frac=0.65, hint=None):
+    """Ball im Farbbild: (Flaeche, Mittelpunkt, Durchmesser) oder None. Weiss hat Vorrang vor Rot und Orange.
 
     ``hint`` = (x, y, Durchmesser) der letzten von Hand gesetzten Ballposition dieser Kamera.
     """
-    s = gray.shape[1] / 1080.0
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    for level in (170, 130):
-        _, th = cv2.threshold(blurred, level, 255, cv2.THRESH_BINARY)
-        if hint is None:
-            th[:, int(gray.shape[1] * xmax_frac):] = 0
-        n, _, st, cen = cv2.connectedComponentsWithStats(th)
-        best = None
-        for i in range(1, n):
-            _, _, w, h, a = st[i]
-            if not (150 * s * s < a < 2500 * s * s and 0.4 < w / h < 2.5 and a / (w * h) > 0.5):
-                continue
-            if hint is not None:
-                distance = math.hypot(cen[i][0] - hint[0], cen[i][1] - hint[1]) / hint[2]
-                if distance > 8 or not 0.5 < max(w, h) / hint[2] < 2:
-                    continue
-                score = -distance
-            else:
-                score = a
-            if best is None or score > best[0]:
-                best = (score, a, cen[i], max(w, h))
-        if best:
-            return best[1:]
+    for colored, (channel, levels) in enumerate(ball_channels(image)):
+        for level in levels:
+            if spots := ball_spots(channel, level, xmax_frac, hint):
+                return (full_size(channel, spots[0]) if colored else spots[0])[1:]
     return None
 
 
-def impact(gray_frames, fps, ball=None, hint=None, xmax_frac=0.65):
-    """(Ballmitte, Durchmesser, Index des ersten Bilds ohne Ball); Index None, wenn der Ball liegen bleibt."""
-    if ball is None:
-        for k in range(0, min(len(gray_frames), frames(500, fps)), max(1, frames(40, fps))):
-            found = find_ball(gray_frames[k], xmax_frac, hint)
-            if found:
-                ball = (float(found[1][0]), float(found[1][1]), float(found[2]))
+def is_colored(image, ball):
+    """True, wenn der Ball an dieser Stelle rot oder orange ist."""
+    x, y, r = int(ball[0]), int(ball[1]), max(1, int(ball[2] / 4))
+    patch = image[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1]
+    return bool(patch.size) and float(np.median(warmth(patch))) > WARM_LEVELS[-1]
+
+
+def locate_ball(path, first, last, fps, ball=None, hint=None, xmax_frac=0.65):
+    """Ruhenden Ball im ersten Teil des Clips suchen: ((x, y, Durchmesser) oder None, ob er farbig ist)."""
+    step = max(1, frames(40, fps))
+    cap = cv2.VideoCapture(str(path))
+    try:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+        for k in range(min(last - first, frames(500, fps))):
+            ok, image = cap.read()
+            if not ok:
                 break
-    if ball is None:
-        return None
-    bx, by, diam = ball
-    x, y, r = int(bx), int(by), max(2, int(diam / 2))
-    roi = np.array([g[max(0, y - r):y + r, max(0, x - r):x + r].mean() for g in gray_frames])
-    bright = roi >= roi[:frames(330, fps)].max() * 0.7
+            if k % step:
+                continue
+            if ball is None and (found := find_ball(image, xmax_frac, hint)):
+                ball = (float(found[1][0]), float(found[1][1]), float(found[2]))
+            if ball is not None:
+                return ball, is_colored(image, ball)
+    finally:
+        cap.release()
+    return ball, False
+
+
+def read_around_ball(path, first, last, ball, colored):
+    """Graubilder und je Bild, wie deutlich der ruhende Ball zu sehen ist.
+
+    Beim farbigen Ball zaehlt dafuer Rot minus Blau, sonst ginge ein heller Schlaegerkopf als Ball durch.
+    """
+    images, visible = [], []
+    if ball is not None:
+        x, y, r = int(ball[0]), int(ball[1]), max(2, int(ball[2] / 2))
+        spot = np.s_[max(0, y - r):y + r, max(0, x - r):x + r]
+    cap = cv2.VideoCapture(str(path))
+    try:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+        for _ in range(last - first):
+            ok, frame = cap.read()
+            if not ok:
+                break
+            images.append(to_gray(frame, colored))
+            if ball is not None:
+                visible.append((warmth(frame[spot]) if colored else images[-1][spot]).mean())
+    finally:
+        cap.release()
+    return images, np.array(visible)
+
+
+def impact(visible, fps):
+    """Index des ersten Bilds ohne Ball oder None, wenn der Ball liegen bleibt."""
+    bright = visible >= visible[:frames(330, fps)].max() * 0.7
     last = int(np.flatnonzero(bright)[-1]) if bright.any() else -1
-    return (bx, by), diam, (last + 1 if 0 <= last < len(roi) - 1 else None)
+    return last + 1 if 0 <= last < len(visible) - 1 else None
 
 
 def ball_streaks(gray_after, gray_before, ball, diam):
@@ -278,17 +356,23 @@ def measure(folder, cam, detector=None):
     manual_ball, manual_impact = marks.get("ball"), marks.get("treffer")
     if manual_impact is not None:
         first, last = max(0, manual_impact - int(0.8 * fps)), min(total, manual_impact + frames(80, fps))
-    gray = read(video, first, last, gray=True)
-    found = impact(gray, fps, manual_ball, hint, wide) if gray else None
+
+    def search(start, end):
+        ball, colored = locate_ball(video, start, end, fps, manual_ball, hint, wide)
+        images, visible = read_around_ball(video, start, end, ball, colored)
+        return images, (ball[:2], ball[2], impact(visible, fps)) if images and ball else None, colored
+
+    gray, found, colored = search(first, last)
     if manual_impact is None and (not found or found[2] is None):
         # R10 hat sich spaeter gemeldet als sonst: den ganzen Clip absuchen
-        whole = read(video, 0, total, gray=True)
-        second = impact(whole, fps, manual_ball, hint, wide) if whole else None
-        if second and second[2] is not None:
-            first, gray, found = 0, whole, second
+        whole = search(0, total)
+        if whole[1] and whole[1][2] is not None:
+            first, (gray, found, colored) = 0, whole
+        del whole
     result["helligkeit"] = round(float(np.mean([g.mean() for g in gray[:60:6]])), 1) if gray else 0.0
     if found:
         result["ball"] = [round(float(v), 1) for v in (*found[0], found[1])]
+        result["ball_farbig"] = colored
     index = manual_impact - first if manual_impact is not None else found[2] if found else None
     (folder / f"fenster-{cam}.npz").unlink(missing_ok=True)
     if not found or index is None or not 8 <= index < len(gray):
@@ -378,13 +462,18 @@ def contact_sheet(folder, cam, result):
 
 
 def live_check(jpeg):
-    """Schnellcheck eines Live-Bilds: (Bild mit Markierung, Helligkeit 0..255, Ball gefunden)."""
+    """Schnellcheck eines Live-Bilds: (Bild mit Markierungen, Helligkeit 0..255, (weisse, farbige Baelle))."""
     image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
-        return None, 0.0, False
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    ball = find_ball(gray, xmax_frac=1.0)
-    if ball:
-        (x, y), d = ball[1], ball[2]
+        return None, 0.0, (0, 0)
+    brightness, found = float(to_gray(image).mean()), []
+    for colored, (channel, levels) in enumerate(ball_channels(image)):
+        for level in levels:
+            for spot in ball_spots(channel, level):
+                _, _, (x, y), d = full_size(channel, spot) if colored else spot
+                if all(math.hypot(x - bx, y - by) > (d + bd) / 2 for bx, by, bd, _ in found):
+                    found.append((x, y, d, bool(colored) or is_colored(image, (x, y, d))))
+    for x, y, d, _ in found:
         cv2.circle(image, (int(x), int(y)), int(d / 2) + 4, (0, 255, 0), 2)
-    return image, float(gray.mean()), ball is not None
+    colored = sum(ball[3] for ball in found)
+    return image, brightness, (len(found) - colored, colored)

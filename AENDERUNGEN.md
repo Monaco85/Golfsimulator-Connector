@@ -80,3 +80,7 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - **Schwungfigur berichtigt:** Sie schwang teilweise hinter dem Rücken, weil die Einbaulage des Sensors für jeden Schwung neu geschätzt wurde und der Treffmoment daneben lag. Die neue Firmware schickt die Einbaulage mit. Ohne sie wird sie aus allen Schwüngen gemeinsam bestimmt.
 - Neuer Haken **Richtung von der Kamera** auf der Seite **Sensor**, ab Werk an: Spielt der Sensor, kommen Startrichtung und Schlagfläche vom Handy, Tempo und Spin vom Sensor. Der Ball fliegt dadurch einige Sekunden später. Das gilt nur, wenn die Kamera beide Werte für den Schläger „brauchbar“ gelernt hat. Kommt nach 8 Sekunden nichts, fliegt der Ball mit den Werten des Sensors.
 - Klare Fehltreffer (Spinachse am Anschlag des R10, mehr als 12° zur Seite oder fast kein Abflugwinkel) zählen beim Golfsensor nicht mehr zum Lernen. Bisher gelernte werden einmal abgewählt und lassen sich wieder anhaken.
+
+## 28. Dezember 2026
+
+- **Rote und orange Luftbälle:** Die Kameraauswertung erkennt jetzt neben weißen auch rote und orange Bälle, im Live-Bild und in den Clips. Bisher zählte nur die Helligkeit, dafür waren farbige Bälle zu dunkel. Unter dem Live-Bild steht, wie viele weiße und farbige Bälle gefunden wurden.
