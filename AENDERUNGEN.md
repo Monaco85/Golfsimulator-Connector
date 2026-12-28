@@ -84,3 +84,5 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 ## 28. Dezember 2026
 
 - **Rote und orange Luftbälle:** Die Kameraauswertung erkennt jetzt neben weißen auch rote und orange Bälle, im Live-Bild und in den Clips. Bisher zählte nur die Helligkeit, dafür waren farbige Bälle zu dunkel. Unter dem Live-Bild steht, wie viele weiße und farbige Bälle gefunden wurden.
+- **Neue Firmware für den Golfsensor:** „Gyro am Anschlag“ erscheint nur noch, wenn die Werte wirklich unsicher sind. Bisher kam die Meldung schon bei Schlägen um 70 mph, obwohl nur die Drehung um den Schaft am Limit war und das Tempo stimmte. Die fehlende Drehung der Schlagfläche wird jetzt ergänzt, und diese Schläge zählen auch zum Lernen.
+- Eine misslungene **Kalibrierung** lehnt der Golfsensor jetzt ab, wenn die beiden Haltungen weniger als 22° auseinanderliegen. Bisher nahm er sie an und zählte danach kaum noch Schwünge. Bei „Treffer mit unmöglichen Werten“ rät der Connector, neu zu kalibrieren.

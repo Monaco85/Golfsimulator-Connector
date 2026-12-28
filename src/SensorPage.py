@@ -427,8 +427,8 @@ class SensorPage(QWidget):
                 f"Abflug {values['vla']:.1f}°, Richtung {values['hla']:.1f}°")
         if sensor["saturated"]:
             text += " · Gyro am Anschlag, Werte unsicher"
-        if sensor.get("saturated_ms"):
-            text += f" · {sensor['saturated_ms']:.0f} ms am Anschlag"
+            if sensor.get("saturated_ms"):
+                text += f" ({sensor['saturated_ms']:.0f} ms)"
         if sensor["no_ball"]:
             text += " · ohne Stoß erkannt"
         if self.plays() and self.settings.sensor_camera and self.camera_wanted(club):
@@ -510,6 +510,8 @@ class SensorPage(QWidget):
 
     def swing_missed(self, reason):
         if self.sensor is not None and not self.update_text:
+            if "unmöglich" in reason:
+                reason += ". Sitzt der Sensor fest? Dann neu kalibrieren."
             self.report(f"Schwung nicht gezählt: {reason}")
 
     def save_swing(self, raw):
