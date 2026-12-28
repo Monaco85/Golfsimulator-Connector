@@ -431,7 +431,7 @@ class SensorPage(QWidget):
                 text += f" ({sensor['saturated_ms']:.0f} ms)"
         if sensor["no_ball"]:
             text += " · ohne Stoß erkannt"
-        if self.plays() and self.settings.sensor_camera and self.camera_wanted(club):
+        if self.camera_wanted(club):
             self.held = held
             self.camera_timer.start()
             text += " · wartet auf die Richtung der Kamera"

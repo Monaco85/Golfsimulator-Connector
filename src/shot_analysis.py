@@ -79,6 +79,9 @@ def search_window(folder, meta):
     fps, name = recorded_fps(meta), Path(folder).name
     trigger, total = int(float(meta["trigger"]) * fps), int(float(meta["dur"]) * fps)
     before, after = {"camera": (0.3, 3.0), "foam": (1.2, 0.3)}.get(name.split("-")[0], (1.25, 0.08))
+    shot = read_json(Path(folder) / "shot.json", {})
+    if shot.get("source") == "golf_sensor" and shot.get("ball_type") == "foam":
+        before = 3.5  # ohne Stoß meldet der Sensor später, am Anfang muss der Ball noch liegen
     return max(0, trigger - int(before * fps)), min(total, trigger + int(after * fps)), total
 
 

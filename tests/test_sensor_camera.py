@@ -77,6 +77,25 @@ class SensorCameraTest(unittest.TestCase):
                 upload.close()
                 self.pump(lambda: len(sent) == 2)
                 self.assertEqual((sent[1].speed, sent[1].total_spin, sent[1].hla, page.held), (98, 5800, 1.5, None))
+
+                # Luftball: Der Sensor holt immer einen Clip, auch beim Anlernen, ohne Modell und im Kameramodus
+                window.shots_page.model.data = {}
+                capture.ball_type, capture.trigger_source = "foam", "camera"
+                for mode in ("spielen", "lernen"):
+                    window.settings.sensor_mode = mode
+                    page.sensor_shot(dict(sensor, no_ball=True))
+                    self.assertIsNone(page.held)
+                    trigger = json.loads(incoming.readline())
+                    shot = json.loads((folder.parent / trigger["shot_id"] / "shot.json").read_text(encoding="utf-8"))
+                    self.assertEqual((trigger["type"], trigger["pre"], shot["source"], shot["ball_type"]), ("trigger", 4.0, "golf_sensor", "foam"))
+                self.assertEqual(len(sent), 3)  # beim Spielen fliegt der Ball sofort, beim Anlernen gar nicht
+                count = sum(f.is_dir() for f in folder.parent.iterdir())
+                capture.camera_shots["camera-" + 32 * "a"] = time.monotonic()  # das Handy war schneller: kein zweiter Clip
+                page.sensor_shot(dict(sensor, no_ball=True))
+                self.assertEqual(sum(f.is_dir() for f in folder.parent.iterdir()), count)
+                capture.ball_type = "original"  # Originalball im Kameramodus: unverändert kein Clip vom Sensor
+                page.sensor_shot(dict(sensor))
+                self.assertEqual(sum(f.is_dir() for f in folder.parent.iterdir()), count)
                 page.sensor = None
             finally:
                 if phone:

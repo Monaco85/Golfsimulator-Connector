@@ -318,12 +318,19 @@ class PhoneCapture:
 
     def trigger_sensor(self, club):
         """Der Golfsensor hat einen Schlag erkannt: kurzen Clip holen, er liefert die Richtung. Rückgabe: Schlag oder None."""
+        foam = self.ball_type == "foam"
         if self.trigger_source == "camera":
-            return None
+            if not foam:
+                return None
+            with self.lock:  # Hat das Handy diesen Schlag schon selbst ausgelöst?
+                own = [key for key, at in self.camera_shots.items() if time.monotonic() - at <= 12]
+                self.camera_shots.clear()
+            if own:
+                return own[-1]
         clip, self.r10_clip = self.r10_clip, None
         if clip and time.monotonic() - clip[0] <= 3:  # Der R10 war schneller
             return clip[1]
-        shot_id = self.request_clip("Sensorschlag", 2.5, {"source": "golf_sensor", "club": self.current_club() or club, "reference": None})
+        shot_id = self.request_clip("Sensorschlag", 4.0 if foam else 2.5, {"source": "golf_sensor", "club": self.current_club() or club, "reference": None})
         self.sensor_clip = shot_id and (time.monotonic(), shot_id)
         return shot_id
 

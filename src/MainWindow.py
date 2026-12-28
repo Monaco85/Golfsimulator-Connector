@@ -434,25 +434,32 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         return [cam for cam in ready if camera_shot.direction_usable(self.shots_page.model.info(cam).get("ziele", {}), club)]
 
     def __camera_wanted(self, club):
-        """Der Sensor hat einen Schlag: Liefert gleich eine Kamera die Richtung dazu?"""
+        """Der Sensor hat einen Schlag: Liefert gleich eine Kamera die Richtung dazu?
+
+        Bei Luftbällen kommt immer ein Clip, denn der R10 misst sie nicht und löst deshalb nie aus.
+        """
         self.direction_clip = None
-        if not self.__direction_cameras(club):
+        if self.phone_capture is None:
             return False
-        if self.phone_capture.trigger_source == "camera":  # das Handy hat schon selbst ausgelöst
+        direction = (self.sensor_page.plays() and self.settings.sensor_camera and bool(self.__direction_cameras(club)))
+        foam = self.phone_capture.ball_type == "foam"
+        if not direction and not foam:
+            return False
+        if self.phone_capture.trigger_source == "camera" and not foam:  # das Handy hat schon selbst ausgelöst
             return True
         try:
             self.direction_clip = self.phone_capture.trigger_sensor(club)
         except (OSError, ValueError):
             logging.exception("Clip zum Sensorschlag konnte nicht angefordert werden")
-        return self.direction_clip is not None
+        return direction and self.direction_clip is not None
 
     def __sensor_direction(self, folder, cam, result):
         """Gehört der Clip zu einem Sensorschlag, der auf seine Richtung wartet? Dann fliegt der Ball jetzt."""
         held, name = self.sensor_page.held, os.path.basename(folder)
         if held is None or cam not in self.__direction_cameras(held["club"]):
             return False
-        if self.phone_capture.trigger_source == "camera":
-            if not name.startswith("camera-") or camera_shot.too_late(
+        if self.phone_capture.trigger_source == "camera" and name != self.direction_clip:
+            if self.direction_clip or not name.startswith("camera-") or camera_shot.too_late(
                     read_json(os.path.join(folder, "shot.json"), {}), read_json(os.path.join(folder, f"{cam}.json"), {})):
                 return False
         elif name != self.direction_clip:
