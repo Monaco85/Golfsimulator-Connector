@@ -79,9 +79,6 @@ def search_window(folder, meta):
     fps, name = recorded_fps(meta), Path(folder).name
     trigger, total = int(float(meta["trigger"]) * fps), int(float(meta["dur"]) * fps)
     before, after = {"camera": (0.3, 3.0), "foam": (1.2, 0.3)}.get(name.split("-")[0], (1.25, 0.08))
-    shot = read_json(Path(folder) / "shot.json", {})
-    if shot.get("source") == "golf_sensor" and shot.get("ball_type") == "foam":
-        before = 3.5  # ohne Stoß meldet der Sensor später, am Anfang muss der Ball noch liegen
     return max(0, trigger - int(before * fps)), min(total, trigger + int(after * fps)), total
 
 
@@ -171,7 +168,8 @@ def locate_ball(path, first, last, fps, ball=None, hint=None, xmax_frac=0.65):
 def read_around_ball(path, first, last, ball, colored):
     """Graubilder und je Bild, wie deutlich der ruhende Ball zu sehen ist.
 
-    Beim farbigen Ball zaehlt dafuer Rot minus Blau, sonst ginge ein heller Schlaegerkopf als Ball durch.
+    Beim farbigen Ball zaehlt dafuer der Farbanteil (Rot minus Blau, geteilt durch Rot). So geht ein heller
+    Schlaegerkopf nicht als Ball durch, und flackerndes Licht taeuscht keinen Treffer vor.
     """
     images, visible = [], []
     if ball is not None:
@@ -186,7 +184,8 @@ def read_around_ball(path, first, last, ball, colored):
                 break
             images.append(to_gray(frame, colored))
             if ball is not None:
-                visible.append((warmth(frame[spot]) if colored else images[-1][spot]).mean())
+                visible.append(warmth(frame[spot]).mean() / (frame[spot][:, :, 2].mean() + 10) if colored
+                               else images[-1][spot].mean())
     finally:
         cap.release()
     return images, np.array(visible)
