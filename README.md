@@ -10,7 +10,7 @@ This is an unofficial, modified version of the [MLM2PRO-GSPro-Connector](https:/
 
 - Sends shots from the Garmin R10 (Bluetooth) to the simulator.
 - Lets you choose between The Clubhouse and GSPro, each with its own settings.
-- Supports webcam putting with [cam-putting-py](https://github.com/alleexx/cam-putting-py) by alleexx, which is not included.
+- Supports webcam putting with [cam-putting-py](https://github.com/alleexx/cam-putting-py) by alleexx, which is built in.
 - Experimental: records swings with a 240 fps phone camera, compares them with the R10 and learns from them.
 
 The screen-reading support for other launch monitors comes from the original project. We have not tested it in this version.
@@ -49,6 +49,8 @@ Kostenloser, optionaler Connector zwischen deinem Launch Monitor und dem Golfsim
 irm https://raw.githubusercontent.com/Monaco85/Golfsimulator-Connector/handy-schlagaufnahme/starter/Starter.ps1 | iex
 ```
 
+**Putten mit der Webcam:** Klicke auf der Seite **Simulator** im Block **Putting** auf **Start**. Das Kamerafenster öffnet sich von selbst, eine eigene `ball_tracking.exe` brauchst du nicht mehr. Kamera und Ballfarbe wählst du in den Putting-Einstellungen. Im Kamerafenster öffnet **a** die Einstellungen für Bereich, Ballradius und Kamera, **d** die Ballfarbe, **q** beendet es. Die Werte stehen in `config.ini`.
+
 Zum Aktualisieren klickst du oben rechts auf den Pfeil nach unten. Das Programm sucht dann bei GitHub nach einem neueren Build und installiert ihn, wenn du zustimmst. Einstellungen, Schläge und Videos bleiben erhalten.
 
 Die Anleitung zur Handykamera steht in [Handy-Aufnahme.md](Handy-Aufnahme.md), alle Neuerungen in [AENDERUNGEN.md](AENDERUNGEN.md).
@@ -58,7 +60,7 @@ Die Anleitung zur Handykamera steht in [Handy-Aufnahme.md](Handy-Aufnahme.md), a
 - [springbok](https://github.com/springbok) for the original connector. If you want to support someone, [support springbok](https://ko-fi.com/springbok_dev).
 - [rowengb](https://github.com/rowengb) for the first [connector](https://github.com/rowengb/GSPro-MLM2PRO-OCR-Connector).
 - [Paul McMahon (wonder99)](https://github.com/wonder99) for putting and testing.
-- [alleexx](https://github.com/alleexx) for the webcam putting utility.
+- [alleexx](https://github.com/alleexx) for [cam-putting-py](https://github.com/alleexx/cam-putting-py), the webcam putting built into this program, and [natterman12](https://github.com/natterman12/Golf-Ball-Tracking-and-Speed-Detection), whose ball tracking it is based on.
 - Jarad Cohen, Joe Lagowski and Ben Barratt for testing the original.
 
 ## Build it yourself

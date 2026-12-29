@@ -33,6 +33,11 @@ PACKAGES = {
     "packaging": ("Apache-2.0 oder BSD-2-Clause", "https://github.com/pypa/packaging"),
     "pyinstaller": ("GPL-2.0-or-later mit Ausnahme für gebaute Programme", "https://github.com/pyinstaller/pyinstaller"),
 }
+# Quellcode anderer, der im Connector steckt
+SOURCES = {
+    "Webcam-Putten: cam-putting-py 1.6 (Commit 805ab75) von alleexx": ("GPL-3.0", "https://github.com/alleexx/cam-putting-py", "GPL-3.0.txt"),
+    "Webcam-Putten: Color Module von cvzone": ("MIT", "https://github.com/cvzone/cvzone", "cvzone.txt"),
+}
 # Fremde Teile in firmware/golfsensor.ino.bin
 FIRMWARE = {
     "Golfsensor: Arduino-Kern für ESP32 3.3.6": ("LGPL-2.1-or-later", "https://github.com/espressif/arduino-esp32", "LGPL-3.0.txt, GPL-3.0.txt"),
@@ -58,6 +63,7 @@ def collect(target):
     shutil.copy2(ROOT / "licenses" / "LGPL-3.0.txt", target / "LGPL-3.0.txt")
     shutil.copy2(ROOT / "LICENSE", target / "GPL-3.0.txt")
     shutil.copy2(ROOT / "licenses" / "ESP32-Firmware.txt", target / "ESP32-Firmware.txt")
+    shutil.copy2(ROOT / "licenses" / "cvzone.txt", target / "cvzone.txt")
     shutil.copy2(next(license_files("requests")), target / "Apache-2.0.txt")
     rows = [f"| Python {sys.version.split()[0]} | PSF-2.0 | https://www.python.org | Python.txt |"]
     for package, (name, source) in PACKAGES.items():
@@ -72,7 +78,7 @@ def collect(target):
             if not texts:
                 raise SystemExit(f"Kein Lizenztext gefunden: {package}")
         rows.append(f"| {package} {metadata.version(package)} | {name} | {source} | {', '.join(texts)} |")
-    rows += [f"| {part} | {name} | {source} | {texts} |" for part, (name, source, texts) in FIRMWARE.items()]
+    rows += [f"| {part} | {name} | {source} | {texts} |" for part, (name, source, texts) in {**SOURCES, **FIRMWARE}.items()]
     (target / "UEBERSICHT.md").write_text(
         "# Fremde Bestandteile von The Clubconnector\n\n"
         "The Clubconnector selbst steht unter der GPL-3.0. Die Golfsensor-Firmware im Ordner `firmware` ist ein eigenes Programm, siehe dort `LIESMICH.md`. Diese Bestandteile werden mitgeliefert:\n\n"

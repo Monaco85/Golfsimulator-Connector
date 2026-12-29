@@ -5,13 +5,14 @@ from threading import Event
 import cv2
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QShowEvent
-from PySide6.QtWidgets import QWidget, QMessageBox, QProgressDialog
+from PySide6.QtWidgets import QLabel, QWidget, QMessageBox, QProgressDialog
 
 from src.PuttingForm_ui import Ui_PuttingForm
 from src.RoisExPuttForm import RoisExPuttForm
 from src.ball_data import BallData
 from src.ctype_screenshot import ScreenMirrorWindow
 from src.putting_settings import PuttingSystems, PuttingSettings
+from src.webcam_putting import SOURCE
 
 
 class PuttingForm(QWidget, Ui_PuttingForm):
@@ -52,6 +53,12 @@ class PuttingForm(QWidget, Ui_PuttingForm):
         self.webcam_ball_color_combo.addItems(BallData.ballcolor_as_list())
         self.webcam_putting_focus_combo.addItems(PuttingSettings.webcam_window_focus_as_list())
         self.webcam_not_putting_state_combo.addItems(PuttingSettings.webcam_window_state_as_list())
+        credit = QLabel(f'Webcam-Putten: <a style="color:#F4D18C" href="{SOURCE}">cam-putting-py</a> von alleexx (GPL-3.0), '
+                        'in The Clubconnector integriert.<br>Im Kamerafenster: a = Bereich, Ballradius und Kamera einstellen, '
+                        'd = Ballfarbe einstellen, q = beenden.')
+        credit.setOpenExternalLinks(True)
+        credit.setWordWrap(True)
+        self.verticalLayout_2.addWidget(credit)
 
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -93,7 +100,7 @@ class PuttingForm(QWidget, Ui_PuttingForm):
             self.saved.emit()
             msg = ''
             if self.settings.system == PuttingSystems.WEBCAM:
-                msg = "For any updated settings to take effect:\nQuit/Close the Webcam putting app using the 'q' key.\nClose this form.\n'Start putting again, it should open the Webcam putting app using the new settings."
+                msg = "For any updated settings to take effect:\nQuit/Close the webcam putting window using the 'q' key.\nClose this form.\n'Start putting again, it should open the webcam putting window using the new settings."
             else:
                 msg = "Settings have been updated."
             QMessageBox.information(self, "Putting Settings Updated", msg)

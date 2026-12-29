@@ -54,9 +54,13 @@ jobs:
       - name: Simulatorverbindung und erneuten Versuch testen
         run: python -m unittest discover -s tests -p test_simulator_connection.py -v
 
+      - name: Webcam-Putten testen
+        run: python -m unittest discover -s tests -p test_webcam_putting.py -v
+
       - name: Windows-Connector bauen
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed
+          --add-data "src/webcam_putting/error.png;src/webcam_putting"
           --name TheClubconnector --icon src/ico/clubconnector.ico MLM2Pro-GSPro-Connector.py
 
       - name: Windows-ZIP packen

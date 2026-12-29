@@ -5,8 +5,8 @@ import shutil
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-# config.ini und error.png gehören zu ball_tracking.exe (Putt-Kamera)
-DATEIEN = ['config.ini', 'ball_tracking.exe', 'error.png']
+# Einstellungen der Putt-Kamera. Die ball_tracking.exe selbst steckt inzwischen im Connector
+DATEIEN = ['config.ini']
 
 
 def uebernehme(alt: str, neu: str) -> list:

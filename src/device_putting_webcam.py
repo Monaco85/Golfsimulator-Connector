@@ -1,5 +1,5 @@
 import logging
-import os
+import subprocess
 
 from PySide6.QtWidgets import QMessageBox
 from src.ctype_screenshot import ScreenMirrorWindow
@@ -7,17 +7,17 @@ from src.custom_exception import PutterNotSelected
 from src.device_putting_base import DevicePuttingBase
 from src.log_message import LogMessageTypes, LogMessageSystems
 from src.putting_settings import WebcamWindowFocus, WebcamWindowState
+from src.webcam_putting import command
 from src.window_control import WindowControl
 from src.worker_device_webcam import WorkerDeviceWebcam
 
 
 class DevicePuttingWebcam(DevicePuttingBase):
 
-    webcam_app = 'ball_tracking.exe'
-
     def __init__(self, main_window):
         DevicePuttingBase.__init__(self, main_window)
         self.device_worker = WorkerDeviceWebcam(self.main_window.putting_settings)
+        self._process = None
         self._putting_window = None
         self._gspro_window = None
         self.setup()
@@ -26,13 +26,22 @@ class DevicePuttingWebcam(DevicePuttingBase):
         super().setup_device_thread()
 
     def start_app(self):
-        if self.main_window.putting_settings.webcam['auto_start'] == "Yes" and not self.__find_ball_tracking_app():
+        webcam = self.main_window.putting_settings.webcam
+        starting = self._process is not None and self._process.poll() is None
+        if webcam['auto_start'] == "Yes" and not starting and not self.__find_ball_tracking_app():
             try:
-                params = f'-c {self.main_window.putting_settings.webcam["ball_color"]} -w {self.main_window.putting_settings.webcam["camera"]} -r {self.main_window.putting_settings.webcam["width"]} {self.main_window.putting_settings.webcam["params"]}'
-                logging.debug(f'Starting webcam app: {DevicePuttingWebcam.webcam_app} params: {params}')
-                os.spawnl(os.P_DETACH, DevicePuttingWebcam.webcam_app, f'{DevicePuttingWebcam.webcam_app} {params}')
+                params = ['-c', str(webcam['ball_color']), '-w', str(webcam['camera']), '-r', str(webcam['width'])]
+                params += str(webcam['params']).split()
+                logging.debug(f'Starting webcam putting, params: {params}')
+                self._process = subprocess.Popen(command(params))
             except Exception as e:
-                logging.debug(f'Could not start webcam app: {DevicePuttingWebcam.webcam_app} error: {format(e)}')
+                logging.debug(f'Could not start webcam putting, error: {format(e)}')
+
+    def shutdown(self):
+        super().shutdown()
+        if self._process is not None and self._process.poll() is None:
+            self._process.terminate()
+        self._process = None
 
     def __find_ball_tracking_app(self):
         try:

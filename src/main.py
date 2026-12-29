@@ -19,7 +19,7 @@ def main():
         run_installer(sys.argv[2], sys.argv[3])
         return
 
-    # Einstellungen und ball_tracking.exe liegen neben dem Programm, egal von wo es gestartet wird
+    # Einstellungen und die config.ini der Putt-Kamera liegen neben dem Programm, egal von wo es gestartet wird
     if getattr(sys, "frozen", False):
         os.chdir(os.path.dirname(sys.executable))
 

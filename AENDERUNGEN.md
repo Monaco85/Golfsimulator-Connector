@@ -88,3 +88,9 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - Der Treffmoment farbiger Bälle wird jetzt am Farbanteil erkannt. Flackerndes Lampenlicht stört dabei nicht mehr.
 - **Neue Firmware für den Golfsensor:** „Gyro am Anschlag“ erscheint nur noch, wenn die Werte wirklich unsicher sind. Bisher kam die Meldung schon bei Schlägen um 70 mph, obwohl nur die Drehung um den Schaft am Limit war und das Tempo stimmte. Die fehlende Drehung der Schlagfläche wird jetzt ergänzt, und diese Schläge zählen auch zum Lernen.
 - Eine misslungene **Kalibrierung** lehnt der Golfsensor jetzt ab, wenn die beiden Haltungen weniger als 22° auseinanderliegen. Bisher nahm er sie an und zählte danach kaum noch Schwünge. Bei „Treffer mit unmöglichen Werten“ rät der Connector, neu zu kalibrieren.
+
+## 29. Dezember 2026
+
+- **Webcam-Putten integriert:** Das Putt-Programm [cam-putting-py](https://github.com/alleexx/cam-putting-py) von alleexx (Fassung 1.6, GPL-3.0) steckt jetzt im Connector. Eine eigene `ball_tracking.exe` ist nicht mehr nötig, eine vorhandene wird nicht mehr benutzt. Die Ballerkennung ist unverändert, und eine vorhandene `config.ini` gilt weiter.
+- Das Kamerafenster schließt sich jetzt mit dem Connector.
+- `Calibration.mp4` entsteht nur noch beim Kalibrieren. Bisher schrieb das Putt-Programm bei jedem Putten alle Bilder mit, dadurch wurde die Datei mehrere hundert MB groß.
