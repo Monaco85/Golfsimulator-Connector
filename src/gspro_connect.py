@@ -1,12 +1,14 @@
 import socket
 import logging
 import json
+from copy import copy
 from threading import Event
 
 import select
 from PySide6.QtCore import QObject
 
 from src.ball_data import BallData
+from src.ball_flight import speed_for_length
 from src.custom_exception import GSProNotConnected, GSProConnectionTimeout, GSProConnectionUknownError, \
     GSProConnectionGSProClosedConnection, GSProConnectionSocketError
 
@@ -22,6 +24,7 @@ class GSProConnect(QObject):
         self._api_version = api_version
         self._shot_number = 1
         self._connected = False
+        self.length_percent = 0  # Länge voller Schläge im Spiel, -10 bis +10 %
         super(GSProConnect, self).__init__()
 
     def init_socket(self, ip_address: str, port: int) -> None:
@@ -71,10 +74,20 @@ class GSProConnect(QObject):
                 "ShotNumber": self._shot_number,
                 "APIversion": self._api_version
             }
-            payload = device | ball_data.to_gspro()
+            payload = device | self.adjust_length(ball_data).to_gspro()
             logging.debug(f'Launch Ball payload: {payload} ball_data.to_gspro(): {ball_data.to_gspro()}')
             self.send_msg(json.dumps(payload).encode("utf-8"))
             self._shot_number += 1
+
+    def adjust_length(self, ball_data: BallData) -> BallData:
+        """Kopie mit angepasstem Balltempo. Der gemessene Schlag bleibt für Anzeige und Lernen unverändert, Putts immer."""
+        percent = self.length_percent
+        if not percent or ball_data.putt_type is not None or ball_data.club == 'PT':
+            return ball_data
+        adjusted = copy(ball_data)
+        adjusted.speed = speed_for_length(ball_data.speed, ball_data.vla, ball_data.total_spin, percent)
+        logging.info(f'Länge {percent:+d} %: Ball {ball_data.speed} mph -> {adjusted.speed} mph')
+        return adjusted
 
     def check_for_message(self):
         message = bytes(0)

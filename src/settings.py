@@ -3,6 +3,7 @@ import re
 import secrets
 from dataclasses import dataclass
 
+from src.ball_flight import MAX_PERCENT
 from src.phone_capture import BALL_TYPES
 from src.settings_base import SettingsBase
 from src.simulators import CLUBHOUSE, GSPRO, OLD_NAME, PROFILE_KEYS, SIMULATORS, defaults, find_program
@@ -94,6 +95,10 @@ class Settings(SettingsBase):
             save = True
         if type(getattr(self, 'sensor_camera', None)) is not bool:
             self.sensor_camera = True
+            save = True
+        percent = getattr(self, 'length_percent', None)
+        if type(percent) is not int or abs(percent) > MAX_PERCENT:
+            self.length_percent = 0
             save = True
         code = getattr(self, 'phone_capture_code', None)
         if not isinstance(code, str) or not re.fullmatch(r'[A-F0-9]{8}', code):

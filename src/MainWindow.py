@@ -11,6 +11,7 @@ from src.SettingsForm import SettingsForm
 from src.MainWindow_ui import Ui_MainWindow
 from src.appdata import AppDataPaths
 from src.ball_data import BallData, BallMetrics
+from src.ball_flight import MAX_PERCENT
 from src.device_launch_monitor_bluetooth_mlm2pro import DeviceLaunchMonitorBluetoothMLM2PRO
 from src.device_launch_monitor_bluetooth_r10 import DeviceLaunchMonitorBluetoothR10
 from src.device_launch_monitor_relay_server import DeviceLaunchMonitorRelayServer
@@ -75,6 +76,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.phone_timer.start(1000)
         self.__setup_phone_capture()
         self.gspro_connection = GSProConnection(self)
+        self.gspro_connection.gspro_connect.length_percent = self.settings.length_percent
         self.r10_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.camera_simulator_shot.connect(self.gspro_connection.send_shot_worker.run)
         self.shots_page.clip_measured.connect(self.forward_camera_shot)
@@ -200,6 +202,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.simulator_choice.setCurrentIndex(self.simulator_choice.findData(self.settings.simulator))
         self.simulator_choice.activated.connect(lambda _: self.__simulator_chosen(self.simulator_choice.currentData()))
         self.verticalLayout.insertWidget(0, self.simulator_choice)
+        self.length_choice = QComboBox()
+        for percent in range(MAX_PERCENT, -MAX_PERCENT - 1, -1):
+            self.length_choice.addItem(f"Länge {percent:+d} %" if percent else "Länge wie gemessen", percent)
+        self.length_choice.setCurrentIndex(self.length_choice.findData(self.settings.length_percent))
+        self.length_choice.activated.connect(lambda _: self.__length_chosen(self.length_choice.currentData()))
+        self.verticalLayout.insertWidget(1, self.length_choice)
         shots = os.path.join(self.app_paths.app_data_path, "phone-shots")
         self.shots_page = ShotsPage(lambda: self.phone_capture, shots, self.settings,
                                     (self.__setup_phone_group(), self.r10_box, self.groupBox))
@@ -566,6 +574,12 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 self.actionDevices.setEnabled(False)
             self.launch_monitor_groupbox.setTitle("Letzter Schlag")
             self.r10_box.setTitle(self.settings.device_id)
+            relay = self.settings.device_id == LaunchMonitor.RELAY_SERVER  # reicht Schläge unverändert durch
+            self.length_choice.setEnabled(not relay)
+            self.length_choice.setToolTip(
+                "Beim Relay Server nicht möglich, er reicht die Schläge unverändert weiter." if relay else
+                "So viel weiter oder kürzer fliegen volle Schläge im Simulator als gemessen. Putts, Schlagliste und "
+                "Lernen bleiben bei den gemessenen Werten.")
             self.r10_box.setVisible(not self.server_control_widget.isHidden())
 
     def __restart_connector(self):
@@ -606,6 +620,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.settings.select_simulator(simulator)
         self.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR, f"Simulator gewählt: {self.settings.simulator_name}")
         self.gspro_connection.simulator_changed()
+
+    def __length_chosen(self, percent):
+        self.settings.length_percent = percent
+        self.settings.save()
+        self.gspro_connection.gspro_connect.length_percent = percent
+        self.log_message(LogMessageTypes.ALL, LogMessageSystems.CONNECTOR,
+                         f"Länge im Simulator: {percent:+d} %" if percent else "Länge im Simulator: wie gemessen")
 
     def __gspro_connect(self):
         if self.gspro_connection.connected:

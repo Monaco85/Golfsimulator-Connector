@@ -54,6 +54,9 @@ jobs:
       - name: Simulatorverbindung und erneuten Versuch testen
         run: python -m unittest discover -s tests -p test_simulator_connection.py -v
 
+      - name: Länge im Simulator testen
+        run: python -m unittest discover -s tests -p test_length.py -v
+
       - name: Webcam-Putten testen
         run: python -m unittest discover -s tests -p test_webcam_putting.py -v
 

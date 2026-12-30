@@ -94,3 +94,7 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 - **Webcam-Putten integriert:** Das Putt-Programm [cam-putting-py](https://github.com/alleexx/cam-putting-py) von alleexx (Fassung 1.6, GPL-3.0) steckt jetzt im Connector. Eine eigene `ball_tracking.exe` ist nicht mehr nötig, eine vorhandene wird nicht mehr benutzt. Die Ballerkennung ist unverändert, und eine vorhandene `config.ini` gilt weiter.
 - Das Kamerafenster schließt sich jetzt mit dem Connector.
 - `Calibration.mp4` entsteht nur noch beim Kalibrieren. Bisher schrieb das Putt-Programm bei jedem Putten alle Bilder mit, dadurch wurde die Datei mehrere hundert MB groß.
+
+## 30. Dezember 2026
+
+- Neue Auswahl **Länge** im Block **Simulator**: Volle Schläge fliegen im Simulator bis zu 10 % weiter oder kürzer als gemessen, zum Beispiel wenn der Garmin R10 zu kurz misst. Gerechnet wird mit der Ballphysik von The Clubhouse, damit 5 % auch bei jedem Schläger 5 % Carry sind. Putts, Schlagliste, Driving Range und Lernen bleiben bei den gemessenen Werten. Beim Relay Server geht es nicht.
