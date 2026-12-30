@@ -512,6 +512,15 @@ class WindowTest(unittest.TestCase):
                 page.mode.setCurrentIndex(page.mode.findData("spielen"))
                 strike()
                 self.assertEqual([who for who, _ in sent], ["R10", "Sensor"])
+                # Ohne verbundenen Sensor spielt der R10, ein eben gespielter Schlag zählt aber nicht doppelt
+                page.connected = False
+                window.forward_r10_shot(r10)
+                self.assertEqual([who for who, _ in sent], ["R10", "Sensor"])
+                played, page.range_at = page.range_at, None
+                window.forward_r10_shot(r10)
+                self.assertEqual([who for who, _ in sent], ["R10", "Sensor", "R10"])
+                del sent[2:]
+                page.connected, page.range_at = True, played
                 club, ball = sent[1][1].to_gspro()["ClubData"], sent[1][1].to_gspro()["BallData"]
                 self.assertEqual((ball["Speed"], ball["VLA"], club["Speed"], club["AngleOfAttack"]), (93.8, 24.8, 73.5, -0.2))
                 self.assertGreater(ball["Backspin"], 6000)

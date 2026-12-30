@@ -98,3 +98,4 @@ Diese Fassung wurde von Monaco85 auf Basis von [springbok/MLM2PRO-GSPro-Connecto
 ## 30. Dezember 2026
 
 - Neue Auswahl **Länge** im Block **Simulator**: Volle Schläge fliegen im Simulator bis zu 10 % weiter oder kürzer als gemessen, zum Beispiel wenn der Garmin R10 zu kurz misst. Gerechnet wird mit der Ballphysik von The Clubhouse, damit 5 % auch bei jedem Schläger 5 % Carry sind. Putts, Schlagliste, Driving Range und Lernen bleiben bei den gemessenen Werten. Beim Relay Server geht es nicht.
+- Der Garmin R10 spielt jetzt auch dann, wenn auf der Seite **Sensor** „Spielen“ eingestellt, der Golfsensor aber nicht verbunden ist. Bisher kam in dem Fall kein Schlag im Simulator an.

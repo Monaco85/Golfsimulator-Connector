@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from src.ball_data import BallData
 from src.clubhouse_style import CREAM, SOFT
 from src.golf_sensor import CLUBS, GolfSensor, firmware_time, read_firmware
-from src.sensor_model import EARLY_SECONDS, MIN_SHOTS, TARGETS, SensorModel
+from src.sensor_model import EARLY_SECONDS, MATCH_SECONDS, MIN_SHOTS, TARGETS, SensorModel
 from src.sensor_raw import FOLDER, pack, save_raw
 from src.shot_model import number
 
@@ -407,8 +407,14 @@ class SensorPage(QWidget):
         return self.club_data["Player"]["Club"] if self.club_data else None
 
     def plays(self):
-        """Der Sensor liefert die Schläge für den Simulator, der R10 dient nur noch als Vergleich."""
-        return self.sensor is not None and self.settings.sensor_mode == "spielen"
+        """Der Sensor liefert die Schläge für den Simulator, der R10 dient nur noch als Vergleich.
+
+        Ist er nicht verbunden, spielt der R10. Reißt der Funk gleich nach einem Schlag ab, zählt der nicht noch einmal.
+        """
+        if self.sensor is None or self.settings.sensor_mode != "spielen":
+            return False
+        just_played = self.range_at is not None and monotonic() - self.range_at < MATCH_SECONDS
+        return self.connected or self.held is not None or just_played
 
     # ------------------------------------------------------------------ Schläge
 
